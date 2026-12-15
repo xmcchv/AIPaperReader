@@ -1,6 +1,6 @@
 {
   "name": "paperlens",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "private": true,
   "type": "module",
   "description": "PaperLens - 论文精读 + 知识图谱：单页切换原文/精读/图解与概念图谱，本地论文库，可配置任意 OpenAI 兼容模型 API",
@@ -16,6 +16,7 @@
     "smoke": "node scripts/smoke.mjs",
     "test:translate-config": "node scripts/test-translate-config.mjs",
     "test:ask-context": "node scripts/test-ask-context.mjs",
+    "test:trim-paper": "node scripts/test-trim-paper.mjs",
     "test:usage-pricing": "node scripts/test-usage-pricing.mjs",
     "test:outline": "node scripts/test-outline.mjs",
     "desktop": "electron .",
@@ -47,15 +48,22 @@
     "win": {
       "signAndEditExecutable": true,
       "icon": "assets/icon.ico",
-      "target": ["nsis", "portable"]
+      "target": [
+        "nsis",
+        "portable"
+      ]
     },
     "mac": {
-      "target": ["dmg"],
+      "target": [
+        "dmg"
+      ],
       "category": "public.app-category.productivity"
     },
     "linux": {
       "icon": "assets/icon.png",
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "Office"
     }
   }
