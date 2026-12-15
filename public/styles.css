@@ -310,6 +310,41 @@ button.badge.clickable:hover {
   position: relative;
 }
 
+/* 切换论文时的加载遮罩：盖住三个面板，给出明确进度反馈 */
+.paper-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(2px);
+}
+.paper-loading[hidden] { display: none; }
+.paper-loading-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: var(--shadow);
+}
+.paper-loading-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: paperSpin 0.7s linear infinite;
+  flex: none;
+}
+@keyframes paperSpin { to { transform: rotate(360deg); } }
+
 /* 原文 ↔ 精读之间的可拖动分隔栏 */
 .pane-resizer {
   position: absolute;

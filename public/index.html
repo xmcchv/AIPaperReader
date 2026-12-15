@@ -286,6 +286,13 @@
     </nav>
 
     <main class="workspace">
+      <!-- 切换论文时的加载进度遮罩：覆盖三个面板，避免用户以为卡住 -->
+      <div id="paper-loading" class="paper-loading" hidden role="status" aria-live="polite">
+        <div class="paper-loading-inner">
+          <span class="paper-loading-spinner" aria-hidden="true"></span>
+          <span id="paper-loading-text">正在打开论文…</span>
+        </div>
+      </div>
       <!-- 原文与精读之间的可拖动分隔栏 -->
       <div id="pane-resizer" class="pane-resizer" role="separator" aria-orientation="vertical"
            aria-label="拖动调整原文与精读的分栏宽度" title="拖动调整原文与精读的分栏宽度">

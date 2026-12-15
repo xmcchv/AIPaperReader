@@ -485,14 +485,20 @@ function historyItem(h) {
 /** 从历史栏切换论文：读回 PDF 原件，openFile 会按指纹接上分段、顺序与译文 */
 async function openFromHistory(id) {
   if (!id) return;
+  // 侧栏历史在两个视图间共用：点哪篇就把精读页的「当前论文」也切到哪篇。
+  // 以前翻译视图只走 openFile，精读页的正文/精读/图解仍是上一篇，切回去就像没加载。
+  // 这里立即发起（不阻塞），与下面的翻译文档加载并行，两个视图各自渲染互不干扰。
+  const syncPaper = window.paperlens?.loadPaperById
+    ? window.paperlens.loadPaperById(id).catch(() => false)
+    : Promise.resolve(false);
+
   if (!isActive()) {
-    if (window.paperlens?.loadPaperById) {
-      await window.paperlens.loadPaperById(id);
-      window.paperlens.setView?.('paper');
-    }
+    await syncPaper;
+    window.paperlens?.setView?.('paper');
     return;
   }
   if (id === state.docId) {
+    await syncPaper;
     if (window.innerWidth < 900) applySidebar(false);
     return;
   }
@@ -509,6 +515,7 @@ async function openFromHistory(id) {
   }
   await openFile({ name: rec.name || `${item?.name || 'document'}.pdf`, buffer: rec.buf, id });
   await refreshHistory();
+  await syncPaper;
   if (window.innerWidth < 900) applySidebar(false);
 }
 

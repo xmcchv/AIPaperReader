@@ -20,15 +20,44 @@ const SYSTEM = `你是一位顶级论文精读导师，擅长把晦涩的论文�
 - 中文输出，术语保留英文原文并在首次出现时用一句话解释。
 - 只依据给定论文内容，不要编造论文里没有的实验数字、数据集或结论；不确定就说"论文未明确说明"。
 - 先给结论再给推理，避免空话套话，不要复述摘要。
-- 数学公式用 LaTeX：行内 $...$，独立公式 $$...$$（界面会用 KaTeX 渲染），不要用纯 Unicode 拼公式；上下标必须带花括号（如 Q^{*}、x_{i}），矩阵用 \begin{bmatrix}...\end{bmatrix} 并保证 \begin/\end 配对。`;
+- 数学公式用 LaTeX：行内 $...$，独立公式 $$...$$（界面会用 KaTeX 渲染），不要用纯 Unicode 拼公式；上下标必须带花括号（如 Q^{*}、x_{i}），矩阵用 \begin{bmatrix}...\end{bmatrix} 并保证 \begin/\end 配对。
+- 正文里若出现"…（原文较长，此处为等距节选）…"标记，表示原文过长、中间做了节选。请基于可见内容分析，对未展示的部分说明"需查论文原文对应章节"；**不要**据此断言"论文未明确说明""方法细节被省略"或"正文被截断"。`;
 
-/** 论文正文截断，控制 token */
-export function trimPaper(text, limit = 26000) {
+const TRIM_NOTE = '\n\n…（原文较长，此处为等距节选；未展示的中间部分请查论文原文）…\n\n';
+const TRIM_SAMPLES = 8;
+
+/**
+ * 论文正文长度控制。
+ *
+ * 旧版是「头 70% + 尾 30%」拼接，把正文中段整段删掉——而方法章节通常
+ * 正在中段，于是模型只看到 Nomenclature 与结论，进而说出
+ * "给定正文的方法细节在 Nomenclature 后被省略"。那不是上传截断：
+ * PDF 提取与 /api/analyze 收到的 paper.text 都是完整的。
+ *
+ * 新策略：
+ *  1) 默认上限提高，绝大多数论文可全文进入提示词；
+ *  2) 超长时按等距采样覆盖全文（开头 / 方法 / 实验 / 结论都在采样点内），
+ *     而不是只保留头尾；采样点对齐到行首，尽量不把句子从中间劈开。
+ */
+export function trimPaper(text, limit = 48000) {
   const body = String(text || '').replace(/\r\n/g, '\n').trim();
   if (body.length <= limit) return body;
-  const head = body.slice(0, Math.floor(limit * 0.7));
-  const tail = body.slice(-Math.floor(limit * 0.3));
-  return `${head}\n\n...（中间内容因长度限制省略）...\n\n${tail}`;
+
+  const noteLen = TRIM_NOTE.length * (TRIM_SAMPLES - 1);
+  const perSample = Math.max(200, Math.floor((limit - noteLen) / TRIM_SAMPLES));
+  const step = (body.length - perSample) / (TRIM_SAMPLES - 1);
+  const pieces = [];
+  for (let i = 0; i < TRIM_SAMPLES; i += 1) {
+    let start = Math.round(i * step);
+    if (i > 0) {
+      // 向后找最近的行首（最多 400 字符），避免在句子/公式中间切开
+      const nl = body.indexOf('\n', start);
+      if (nl >= 0 && nl - start <= 400) start = nl + 1;
+    }
+    const piece = body.slice(start, start + perSample).trim();
+    if (piece) pieces.push(piece);
+  }
+  return pieces.join(TRIM_NOTE);
 }
 
 export function readingMessages(paper, { title = '' } = {}) {
@@ -104,7 +133,7 @@ export function structureMessages(paper, reading = '', { title = '', sections = 
 
 论文正文：
 """
-${trimPaper(paper, 20000)}
+${trimPaper(paper, 40000)}
 """
 
 已有精读笔记：

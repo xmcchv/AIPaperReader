@@ -152,6 +152,33 @@ function toast(message, ms = 2400) {
   }, ms);
 }
 
+/* --------------------------- 论文切换加载进度 --------------------------- */
+
+let paperLoadingTimer = 0;
+/**
+ * 显示论文加载遮罩，text 用于分阶段反馈（打开记录 / 解析 PDF）。
+ * 延迟 180ms 再显示：本地记录读取很快，避免一闪而过的抖动；
+ * 真正慢的 PDF 下载/解析会持续显示进度，用户不会以为卡住。
+ */
+function showPaperLoading(text = '正在打开论文…') {
+  const paint = () => {
+    const box = $('#paper-loading');
+    if (!box) return;
+    const label = $('#paper-loading-text');
+    if (label) label.textContent = text;
+    box.hidden = false;
+  };
+  clearTimeout(paperLoadingTimer);
+  paperLoadingTimer = setTimeout(paint, 180);
+}
+
+function hidePaperLoading() {
+  clearTimeout(paperLoadingTimer);
+  paperLoadingTimer = 0;
+  const box = $('#paper-loading');
+  if (box) box.hidden = true;
+}
+
 /* --------------------------------- SSE 读取 -------------------------------- */
 
 async function streamRequest(url, body, onEvent, signal) {
@@ -402,6 +429,14 @@ let paperSaveTimer = 0;
 let paperSaving = false;
 let paperSaveAgain = false;
 
+/**
+ * 论文切换序号：每次切到另一篇论文就 +1。
+ * 异步回调（PDF 恢复 / anchors 补算 / 章节解析）在 await 前后比对序号，
+ * 序号变了就说明用户已经切走，结果必须丢弃，否则旧论文的正文/图解会覆盖新论文。
+ */
+let paperSwitchSeq = 0;
+const isCurrentPaper = (seq, id) => seq === paperSwitchSeq && (!id || id === state.paperId);
+
 function paperPayload() {
   return {
     id: state.paperId || undefined,
@@ -432,8 +467,13 @@ async function saveCurrentPaper() {
     return;
   }
   paperSaving = true;
+  const savingSeq = paperSwitchSeq;
+  const savingId = state.paperId;
   try {
     const res = await postJson('/api/paper/save', paperPayload());
+    // 保存期间若已切到别的论文，绝不回写旧论文的 id / LS_LAST_PAPER，
+    // 否则新论文的后续保存会打到旧记录上，表现为「精读和图解不跟着加载」。
+    if (!isCurrentPaper(savingSeq, savingId)) return;
     if (res.ok && res.paper?.id) {
       state.paperId = res.paper.id;
       localStorage.setItem(LS_LAST_PAPER, res.paper.id);
@@ -458,19 +498,24 @@ function blobToBase64(blob) {
   });
 }
 
-async function restorePdfFromServer(id) {
+async function restorePdfFromServer(id, seq = paperSwitchSeq) {
   try {
     const res = await fetch(`/api/paper/pdf?id=${encodeURIComponent(id)}`);
     if (!res.ok) return false;
+    if (!isCurrentPaper(seq, id)) return false; // 期间切走了：丢弃这份 PDF
     const bytes = await res.arrayBuffer();
     if (!state.blocks?.length) {
+      showPaperLoading('正在解析 PDF 段落…');
       const shared = await buildSharedBlocks(bytes, { quiet: true });
+      if (!isCurrentPaper(seq, id)) return false;
       if (shared?.length) {
         state.blocks = shared;
         await saveBlocksToServer(id, shared);
+        if (!isCurrentPaper(seq, id)) return false;
       }
     }
     const result = await pdfView.load(bytes, { blocks: state.blocks });
+    if (!isCurrentPaper(seq, id)) return false;
     state.hasPdf = true;
     state.pdfPages = result.numPages;
     $('#paper-view-switch').hidden = false;
@@ -480,18 +525,18 @@ async function restorePdfFromServer(id) {
       renderPaper();
       renderOutline(); // PDF 抽出正文后才显示章节入口
       schedulePaperSave(600);
-      if (!state.outline) loadOutline();
+      if (!state.outline) loadOutline({ seq });
     }
     switchPaperView('pdf');
     return true;
   } catch (err) {
-    toast(`PDF 恢复失败：${err.message}`);
+    if (isCurrentPaper(seq, id)) toast(`PDF 恢复失败：${err.message}`);
     return false;
   }
 }
 
 /** 把论文库记录贴回界面：正文、精读、结构化、追问、PDF */
-function applyPaperRecord(record) {
+function applyPaperRecord(record, seq = paperSwitchSeq) {
   state.paperId = record.id;
   localStorage.setItem(LS_LAST_PAPER, record.id);
   // 必须在 setPaper() 之前恢复：setPaper 内部有延迟保存，
@@ -537,20 +582,25 @@ function applyPaperRecord(record) {
 
   // PDF 异步恢复：存下 Promise，供目录跳转等待（否则刚打开就点目录会误跳文本视图）
   state.pdfReady = record.hasPdf
-    ? restorePdfFromServer(record.id)
+    ? restorePdfFromServer(record.id, seq)
     : Promise.resolve(false);
+  // PDF 恢复完撤掉遮罩（无 PDF 时立刻撤）；用 finally 保证失败时也不会一直挡着
+  state.pdfReady.finally(() => {
+    if (seq === paperSwitchSeq) hidePaperLoading();
+  });
   updateGraphButton();
   // 老论文可能没有 anchors（概念会退化成从头找词→跳摘要），自动补算一次
-  ensureStructureAnchors(record.id);
+  ensureStructureAnchors(record.id, seq);
 }
 
 /** 补齐老论文的 concept anchors：用已有 outline + 正文补算，不重跑精读/模型 */
-async function ensureStructureAnchors(id) {
+async function ensureStructureAnchors(id, seq = paperSwitchSeq) {
   const concepts = state.structure?.concepts || [];
   if (!concepts.length || !state.outline?.sections?.length) return;
   if (concepts.every((c) => Array.isArray(c.anchors))) return;
   try {
     const res = await postJson('/api/paper/anchors', { id });
+    if (!isCurrentPaper(seq, id)) return; // 切换论文后丢弃旧论文的图解
     if (res.ok && res.structure?.concepts?.length) {
       state.structure = res.structure;
       renderStructure(res.structure);
@@ -563,12 +613,19 @@ async function ensureStructureAnchors(id) {
 
 async function loadPaperById(id) {
   if (!id) return false;
+  const seq = ++paperSwitchSeq; // 发起切换即递增：早于此号的异步回调全部作废
+  showPaperLoading('正在打开论文…');
   try {
     const res = await fetch(`/api/paper/get?id=${encodeURIComponent(id)}`).then((r) => r.json());
-    if (!res.ok || !res.paper) return false;
-    applyPaperRecord(res.paper);
+    if (!isCurrentPaper(seq)) return false; // 期间又切了别的论文，丢弃这次结果
+    if (!res.ok || !res.paper) {
+      hidePaperLoading();
+      return false;
+    }
+    applyPaperRecord(res.paper, seq);
     return true;
   } catch {
+    if (isCurrentPaper(seq)) hidePaperLoading();
     return false;
   }
 }
@@ -820,7 +877,7 @@ async function jumpToSection(sectionId) {
  * 按需解析章节结构：优先读论文记录里已缓存的 outline，
  * 否则调 /api/paper/outline（会触发一次轻量 LLM 整理）。
  */
-async function loadOutline({ force = false } = {}) {
+async function loadOutline({ force = false, seq = paperSwitchSeq } = {}) {
   const text = paperTextForOutline();
   if (!text) {
     toast('论文正文还没抽取出来，请稍后再试或先用精读解析 PDF');
@@ -844,6 +901,7 @@ async function loadOutline({ force = false } = {}) {
       text,
       force,
     });
+    if (!isCurrentPaper(seq)) return; // 切换论文后丢弃旧结果
     if (res.ok && res.outline?.sections?.length) {
       state.outline = res.outline;
       renderPaper();
@@ -861,6 +919,12 @@ async function loadOutline({ force = false } = {}) {
 }
 
 function setPaper(paper, { keepReading = false } = {}) {
+  // 真正切换到另一篇论文时递增序号，让上一篇遗留的异步回调（PDF 恢复 / 章节解析）自动失效。
+  // applyPaperRecord 传 keepReading:true，序号由 loadPaperById 统一递增，避免双重计数。
+  if (!keepReading) {
+    paperSwitchSeq += 1;
+    hidePaperLoading();
+  }
   state.paper = {
     title: String(paper.title || '').trim(),
     text: String(paper.text || '').trim(),
