@@ -160,7 +160,7 @@ let paperLoadingTimer = 0;
  * 延迟 180ms 再显示：本地记录读取很快，避免一闪而过的抖动；
  * 真正慢的 PDF 下载/解析会持续显示进度，用户不会以为卡住。
  */
-function showPaperLoading(text = '正在打开论文…') {
+function showPaperLoading(text = '正在打开论文…', { immediate = false } = {}) {
   const paint = () => {
     const box = $('#paper-loading');
     if (!box) return;
@@ -169,7 +169,8 @@ function showPaperLoading(text = '正在打开论文…') {
     box.hidden = false;
   };
   clearTimeout(paperLoadingTimer);
-  paperLoadingTimer = setTimeout(paint, 180);
+  if (immediate) paint();
+  else paperLoadingTimer = setTimeout(paint, 180);
 }
 
 function hidePaperLoading() {
@@ -555,7 +556,8 @@ function applyPaperRecord(record, seq = paperSwitchSeq) {
 
   state.readingText = record.reading_md || '';
   state.readingError = '';
-  readingCards = [];
+  // 先清掉上一篇的卡片 DOM 再重绘，避免新旧卡片混在一起（旧内容留在顶部）
+  resetReadingDom();
   if (state.readingText.trim()) {
     paintReading();
     paintReadingStatus('已保存');
@@ -614,7 +616,16 @@ async function ensureStructureAnchors(id, seq = paperSwitchSeq) {
 async function loadPaperById(id) {
   if (!id) return false;
   const seq = ++paperSwitchSeq; // 发起切换即递增：早于此号的异步回调全部作废
-  showPaperLoading('正在打开论文…');
+  // 切到不同论文时先清空精读/图解，避免 fetch 期间一直显示上一篇的内容让人以为没切换。
+  // 只在真正换论文时清（首次加载 state.paperId 为空时不清，避免闪一下空面板）。
+  if (state.paperId && state.paperId !== id) {
+    resetReadingDom();
+    state.readingText = '';
+    if (state.structure) renderStructure(null);
+    state.structure = null;
+    $('#reading-status').textContent = '正在打开论文…';
+  }
+  showPaperLoading('正在打开论文…', { immediate: true });
   try {
     const res = await fetch(`/api/paper/get?id=${encodeURIComponent(id)}`).then((r) => r.json());
     if (!isCurrentPaper(seq)) return false; // 期间又切了别的论文，丢弃这次结果
@@ -1104,14 +1115,25 @@ let readingLastPaint = 0;
 let readingSaveAt = 0;
 let demoToastShown = false;
 
+/**
+ * 清空精读卡片的 DOM 与缓存，但保留末尾的用量条。
+ * 切换论文时必须调用：否则 readingCards 数组清了、旧卡片 DOM 却还在，
+ * paintReading 会把新卡片插在旧卡片之后，界面看起来「精读没跟着切换」。
+ */
+function resetReadingDom() {
+  const list = $('#reading-list');
+  list.querySelectorAll('.card, .reading-error, .empty-state').forEach((n) => n.remove());
+  readingCards = [];
+}
+
 function clearReading() {
   state.readingText = '';
   state.structure = null;
   state.readingUsage = null;
   clearTimeout(readingRenderTimer);
   readingRenderTimer = 0;
-  readingCards = [];
   $('#reading-list').innerHTML = READING_EMPTY_HTML + READING_USAGE_HTML;
+  readingCards = [];
   $('#reading-status').textContent = '';
   paintTotalUsage();
 }
@@ -1292,10 +1314,9 @@ function renderStructure(data) {
     .map((c) => `<div class="claim-row"><span class="claim-tag">${escapeHtml(c.label)}</span><span>${escapeHtml(c.text)}</span></div>`)
     .join('');
 
-  // tags 不再显示在顶栏（避免宽度不足时换行），图解本身已体现方法链路
-  if (data.diagram?.nodes?.length) {
-    diagram.render(data.diagram);
-  }
+  // tags 不再显示在顶栏（避免宽度不足时换行），图解本身已体现方法链路。
+  // 无论有没有节点都要同步：切到没有图解的论文时传 null 清空，否则上一篇的图会残留。
+  diagram.render(data.diagram?.nodes?.length ? data.diagram : null);
 }
 
 /* -------------------------------- 精读主流程 ------------------------------- */
