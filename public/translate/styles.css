@@ -118,7 +118,36 @@ html[data-theme='dark'] #view-translate { --bg: #141518;
 #view-translate .workspace { flex: 1 1 auto;
   display: flex;
   min-height: 0;
-  min-width: 0; }
+  min-width: 0;
+  position: relative; }
+/* 切换论文的整页蒙版：盖住左右面板，给出明确进度反馈（与精读页一致） */
+#view-translate .translate-loading { position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(2px); }
+#view-translate .translate-loading[hidden] { display: none !important; }
+#view-translate .translate-loading-inner { display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+#view-translate .translate-loading-spinner { width: 15px;
+  height: 15px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: translateSpin .7s linear infinite;
+  flex: none; }
+@keyframes translateSpin { to { transform: rotate(360deg); } }
 #view-translate #btnSidebar.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
 #view-translate .split { flex: 1 1 auto;
   display: flex;

@@ -84,6 +84,13 @@
 </header>
 
 <div class="workspace">
+  <!-- 切换论文时的整页加载蒙版：与精读页一致，覆盖左右面板直到切换成功 -->
+  <div id="translate-loading" class="translate-loading" hidden role="status" aria-live="polite">
+    <div class="translate-loading-inner">
+      <span class="translate-loading-spinner" aria-hidden="true"></span>
+      <span id="translate-loading-text">正在打开论文…</span>
+    </div>
+  </div>
   <main class="split" id="split">
     <!-- 左：PDF -->
   <section class="pane pane-pdf">

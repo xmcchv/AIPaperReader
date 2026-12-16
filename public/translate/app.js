@@ -111,6 +111,8 @@ const el = {
   empty: $('#empty'),
   busy: $('#busy'),
   busyText: $('#busyText'),
+  loading: $('#translate-loading'),
+  loadingText: $('#translate-loading-text'),
   fileInput: $('#fileInput'),
   pageLabel: $('#pageLabel'),
   zoomLabel: $('#zoomLabel'),
@@ -148,6 +150,21 @@ function toast(msg, kind = '') {
   }, 3200);
 }
 
+/* ---------------------- 切换论文的整页蒙版（与精读页一致） ---------------------- */
+let switchingFromHistory = false;
+
+/** 显示整页加载蒙版；switching=true 时 setBusy 的阶段文案会同步进来 */
+function showTranslateLoading(text = '正在打开论文…', { switching = false } = {}) {
+  if (switching) switchingFromHistory = true;
+  if (el.loadingText) el.loadingText.textContent = text;
+  if (el.loading) el.loading.hidden = false;
+}
+
+function hideTranslateLoading() {
+  switchingFromHistory = false;
+  if (el.loading) el.loading.hidden = true;
+}
+
 function setBusy(text) {
   if (!text) {
     el.busy.hidden = true;
@@ -155,6 +172,8 @@ function setBusy(text) {
   }
   el.busyText.textContent = text;
   el.busy.hidden = false;
+  // 切换论文期间，把 PDF 解析的阶段进度同步到整页蒙版
+  if (switchingFromHistory && el.loadingText) el.loadingText.textContent = text;
 }
 
 function progressStart(n) {
@@ -503,12 +522,16 @@ async function openFromHistory(id) {
     return;
   }
   const item = state.history.find((h) => h.id === id);
+  // 真正要切换文档了，显示整页蒙版；openFile 里的 setBusy 会把阶段进度同步进来
+  showTranslateLoading('正在打开论文…', { switching: true });
   if (item && !item.hasPdf) {
+    hideTranslateLoading();
     toast('这条记录没存 PDF 原件（关着「记住上次文档」或已被删除）。重新打开同一份 PDF 就能接回分段与译文。', 'err');
     return;
   }
   const rec = await getPdf(id);
   if (!rec?.buf) {
+    hideTranslateLoading();
     toast('读不到这份 PDF，可能已被删除', 'err');
     await refreshHistory();
     return;
@@ -516,6 +539,7 @@ async function openFromHistory(id) {
   await openFile({ name: rec.name || `${item?.name || 'document'}.pdf`, buffer: rec.buf, id });
   await refreshHistory();
   await syncPaper;
+  hideTranslateLoading();
   if (window.innerWidth < 900) applySidebar(false);
 }
 
