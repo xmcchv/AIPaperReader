@@ -18,6 +18,7 @@ data/*.db-wal
 # 依赖与系统文件
 node_modules/
 release/
+release-test*/
 dist/
 out/
 coverage/

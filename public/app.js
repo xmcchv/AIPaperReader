@@ -5,6 +5,7 @@ import { renderMathIn } from './math.js';
 import { getReportHtml, printReport, qaPairs, reportFilename, saveReportHtml } from './report.js';
 import { escapeHtml, isSectionTitle, markAskCitations, parseReading, renderBlocks, splitParagraphs } from './text.js';
 import { registerTopbarActions } from './topbar.js';
+import { initAppearance, openUnifiedSettings, closeUnifiedSettings, isUnifiedSettingsOpen, registerSettingsTab, setAppearance, toggleColorMode } from './appearance.js';
 
 /* --------------------------------- 基础工具 -------------------------------- */
 
@@ -12,7 +13,6 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const LS_PAPER = 'paperlens.paper';
-const LS_THEME = 'paperlens.theme';
 const LS_DIAGRAM = 'paperlens.diagramCollapsed';
 const LS_PAPER_WIDTH = 'paperlens.paperWidth';
 
@@ -1990,15 +1990,14 @@ async function unlockWithPassphrase(passphrase) {
   if (!res || res.ok === false) throw new Error(res?.error || '解密失败');
   state.config = res.config;
   applyBadge();
-  if ($('#dlg-settings').open) fillSettings();
+  if (isUnifiedSettingsOpen()) fillSettings();
   return res.config;
 }
 
 /** 顶栏锁徽标：弹出独立的主密码对话框 */
 function openUnlockDialog() {
   if (!state.config?.locked) {
-    fillSettings();
-    openDialog('#dlg-settings');
+    openUnifiedSettings('ai');
     return;
   }
   $('#unlock-pass').value = '';
@@ -2065,7 +2064,7 @@ function applyBadge() {
   } else {
     badge.textContent = 'demo 模式（未配置 Key）';
     badge.className = 'badge demo';
-    badge.title = '点击「模型设置」填入任意 OpenAI 兼容 API';
+    badge.title = '点击「设置」里的 AI 配置填入任意 OpenAI 兼容 API';
   }
 }
 
@@ -2281,9 +2280,14 @@ function initPaneResizer() {
   resizer.addEventListener('pointercancel', endDrag);
 }
 
+/** 兼容旧调用；真实主题状态由 appearance.js 统一管理（含皮肤与自定义配置） */
 function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  localStorage.setItem(LS_THEME, theme);
+  if (theme === 'light' || theme === 'dark') {
+    if (document.documentElement.dataset.theme !== theme) toggleColorMode();
+    return;
+  }
+  // 旧代码里可能传过皮肤名，映射为新的 data-skin
+  setAppearance({ skin: theme });
 }
 
 function autoGrow(textarea) {
@@ -2308,6 +2312,8 @@ function exportDiagram() {
 }
 
 function bindEvents() {
+  registerSettingsTab('ai', { prepare: fillSettings });
+
   $('#btn-run').onclick = runAnalysis;
   $('#btn-rerun').onclick = runAnalysis;
 
@@ -2317,11 +2323,10 @@ function bindEvents() {
   };
   registerTopbarActions('paper', {
     settings: () => {
-      fillSettings();
-      openDialog('#dlg-settings');
+      openUnifiedSettings('translate');
     },
     theme: () => {
-      applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+      toggleColorMode();
       setTimeout(() => diagram.fit(), 50);
     },
   });
@@ -2713,10 +2718,7 @@ function bindEvents() {
   // 顶栏锁徽标 → 独立的解密对话框；未加密时点击打开模型设置
   $('#model-badge').onclick = () => {
     if (state.config?.locked) openUnlockDialog();
-    else {
-      fillSettings();
-      openDialog('#dlg-settings');
-    }
+    else openUnifiedSettings('ai');
   };
 
   $('#btn-unlock-submit').onclick = async () => {
@@ -2756,7 +2758,7 @@ function bindEvents() {
     toast('已清除本机保存的 Key');
   };
 
-  $('#btn-close-settings').onclick = () => $('#dlg-settings').close();
+  $('#btn-close-settings').onclick = () => closeUnifiedSettings();
 
   // 地址/模型/tokens 变动时刷新提示与模型候选
   ['#cfg-base', '#cfg-model', '#cfg-tokens'].forEach((sel) => {
@@ -2778,8 +2780,7 @@ function bindEvents() {
 /* --------------------------------- 启动 ---------------------------------- */
 
 async function main() {
-  const savedTheme = localStorage.getItem(LS_THEME);
-  applyTheme(savedTheme || 'dark');
+  initAppearance();
   bindEvents();
   await loadConfig();
 

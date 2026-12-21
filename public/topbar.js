@@ -6,6 +6,8 @@
  * 避免把三套差异很大的设置表单硬合并。
  */
 
+import { toggleColorMode } from './appearance.js';
+
 const VIEWS = ['translate', 'paper', 'kg'];
 
 const NAV = `
@@ -113,13 +115,7 @@ function currentView() {
 }
 
 function fallbackTheme() {
-  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = next;
-  try {
-    localStorage.setItem('paperlens.theme', next);
-  } catch {
-    /* 隐私模式下忽略 */
-  }
+  toggleColorMode();
 }
 
 function init() {

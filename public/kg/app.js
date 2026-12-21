@@ -5,6 +5,7 @@
 import { GraphView, edgeLabel } from './graph.js';
 import { StarfieldView } from './starfield.js';
 import { registerTopbarActions } from '../topbar.js';
+import { initAppearance, openUnifiedSettings, registerSettingsTab, setAppearance, toggleColorMode } from '../appearance.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -783,12 +784,14 @@ function saveView() {
 }
 
 function bindEvents() {
+  // 统一设置页的「精读 AI 配置」Tab 里包含可折叠的图谱模型配置
+  registerSettingsTab('ai', { prepare: fillKgSettings });
   // 顶部
   $('#kg-btn-import').addEventListener('click', () => openImport());
-  // 嵌入主界面时，设置 / 主题按钮由共用顶栏统一渲染并派发到这里
+  // 嵌入主界面时，设置 / 主题按钮由共用顶栏统一渲染并派发到这里；默认打开第一个 Tab
   registerTopbarActions('kg', { settings: () => openSettings(), theme: toggleTheme });
-  // 独立 /kg 页面仍使用自带顶栏，保留原有按钮绑定
-  $('#kg-btn-settings')?.addEventListener('click', () => openSettings());
+  // 独立 /kg 页面仍使用自带顶栏，保留原有按钮绑定：直接定位到图谱模型配置
+  $('#kg-btn-settings')?.addEventListener('click', () => openSettings('ai', { openKg: true }));
   $('#kg-btn-theme')?.addEventListener('click', toggleTheme);
 
   // 图谱切换 / 管理
@@ -1361,7 +1364,7 @@ function renderStorageNote() {
   if (toggle) toggle.textContent = storage.fts ? '关闭 FTS5 加速' : '开启 FTS5 加速';
 }
 
-function openSettings() {
+function fillKgSettings() {
   const cfg = state.config || {};
   $('#kg-cfg-base-url').value = cfg.base_url || '';
   $('#kg-cfg-model').value = cfg.model || '';
@@ -1396,7 +1399,10 @@ function openSettings() {
   renderStorageNote();
 
   $('#kg-settings-status').textContent = '';
-  $('#kg-settings-dialog').showModal();
+}
+
+function openSettings(tab = 'translate', options = {}) {
+  openUnifiedSettings(tab, options);
 }
 
 function bindSettingsDialog() {
@@ -1557,14 +1563,11 @@ function bindEdgeDialog() {
 /* --------------------------------- 主题 ---------------------------------- */
 
 function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  // 与精读页共用主题键，单页外壳里切换视图不会闪
-  localStorage.setItem('paperlens.theme', theme);
+  setAppearance({ mode: theme === 'light' ? 'light' : 'dark' });
 }
 
 function toggleTheme() {
-  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  applyTheme(next);
+  toggleColorMode();
   view.render();
 }
 
@@ -1596,13 +1599,10 @@ async function exportPng() {
 /* --------------------------------- 启动 ---------------------------------- */
 
 async function init() {
-  // ?theme=light|dark 可以强制主题（分享截图或长期固定一种时用），否则记住上次选择
+  // 主题状态由共享模块统一管理；?theme=light|dark 仍可强制明暗（截图/分享用）
+  initAppearance();
   const urlTheme = new URLSearchParams(location.search).get('theme');
-  applyTheme(
-    urlTheme === 'light' || urlTheme === 'dark'
-      ? urlTheme
-      : localStorage.getItem('paperlens.theme') || localStorage.getItem('kg-theme') || 'dark',
-  );
+  if (urlTheme === 'light' || urlTheme === 'dark') applyTheme(urlTheme);
   bindEvents();
   try {
     // ?graph=<id> 可以直接打开某个图谱；?source=<id> 直接从"只看这篇文献"开始

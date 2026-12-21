@@ -6,6 +6,10 @@ import {
   prefs, prefsReady, setPref, getStoreStats, migrateBrowserData, setStoreWarnHandler,
 } from './store.mjs';
 import { registerTopbarActions } from '../topbar.js';
+import {
+  getAppearance, onAppearanceChange, openUnifiedSettings, closeUnifiedSettings,
+  isUnifiedSettingsOpen, registerSettingsTab, setAppearance, toggleColorMode,
+} from '../appearance.js';
 import { headingMatchScore } from '../pdfview.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
@@ -3995,7 +3999,8 @@ async function importProject(file) {
 /* ------------------------------------------------------------------ */
 /* 设置弹窗                                                            */
 /* ------------------------------------------------------------------ */
-function openSettings() {
+/** 把翻译配置填入统一设置页的第一个 Tab（不负责开关弹窗） */
+function fillTranslationSettings() {
   const sel = $('#cfgProvider');
   sel.innerHTML = '';
   const groups = new Map();
@@ -4022,10 +4027,11 @@ function openSettings() {
 
   renderCfgFields();
   $('#cfgRemember').checked = state.rememberDoc;
-  $('#settingsModal').hidden = false;
   showStoreInfo();
-  const firstInput = $('#cfgFields input');
-  if (firstInput) setTimeout(() => firstInput.focus(), 40);
+}
+
+function openSettings() {
+  openUnifiedSettings('translate');
 }
 
 /** 设置面板底部显示数据库用量，明确「数据不在浏览器里」 */
@@ -4044,7 +4050,8 @@ async function showStoreInfo() {
     `${s.translations} 条译文缓存 / ${s.segments} 条分段缓存。浏览器本地不再保存论文数据。`;
 }
 
-function closeSettings({ restore = true } = {}) {
+/** 关闭统一设置页时清理翻译表单与未保存的临时选择 */
+function cleanupSettings({ restore = true } = {}) {
   // 取消时把内存里的配置还原，避免"没保存却已切了引擎"
   if (restore && state.cfgSnapshot) state.cfg = { ...state.cfgSnapshot };
   state.cfgSnapshot = null;
@@ -4052,6 +4059,11 @@ function closeSettings({ restore = true } = {}) {
   $('#testResult').textContent = '';
   $('#testResult').className = 'test-result';
   refreshEngineHint();
+}
+
+function closeSettings({ restore = true } = {}) {
+  cleanupSettings({ restore });
+  closeUnifiedSettings();
 }
 
 /** 关掉「记住上次文档」时，立刻移除本机保存的 PDF 原件与恢复指针 */
@@ -4168,6 +4180,11 @@ function cfgFromForm(providerOverride) {
 /* 事件绑定                                                            */
 /* ------------------------------------------------------------------ */
 function bind() {
+  registerSettingsTab('translate', {
+    prepare: fillTranslationSettings,
+    close: () => cleanupSettings({ restore: true }),
+  });
+
   $('#btnOpen').onclick = () => el.fileInput.click();
   $('#btnOpen2').onclick = () => el.fileInput.click();
 
@@ -4236,10 +4253,17 @@ function bind() {
 
   // 字号
   const applyFont = (v) => {
-    state.fontSize = clamp(v, 13, 22);
-    VIEW_ROOT?.style.setProperty('--card-font', state.fontSize + 'px');
+    // 字号由主题 Tab 统一管理；这里的 +/- 只是同一个配置的快捷入口
+    state.fontSize = clamp(v, 12, 20);
+    setAppearance({ font: state.fontSize });
     setPref('font', String(state.fontSize));
   };
+
+  // 主题 Tab 改字号时同步翻译卡片（外观模块只负责全局 --app-font）
+  onAppearanceChange((appearance) => {
+    state.fontSize = appearance.font;
+    VIEW_ROOT?.style.setProperty('--card-font', `${appearance.font}px`);
+  });
   $('#btnFontInc').onclick = () => applyFont(state.fontSize + 1);
   $('#btnFontDec').onclick = () => applyFont(state.fontSize - 1);
 
@@ -4254,9 +4278,7 @@ function bind() {
   registerTopbarActions('translate', {
     settings: openSettings,
     theme: () => {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      setPref('theme', next);
+      toggleColorMode();
     },
   });
 
@@ -4469,8 +4491,9 @@ function bind() {
       applySidebar(!state.sidebarOpen);
     }
     if (e.key === 'Escape') {
-      if (!el.settingsModal.hidden) closeSettings();
-      else if (state.historyConfirm) {
+      // 统一设置页由原生 dialog 自己处理 Esc 并触发 close 清理
+      if (isUnifiedSettingsOpen()) return;
+      if (state.historyConfirm) {
         state.historyConfirm = '';
         renderHistory();
       }
@@ -4483,11 +4506,9 @@ function bind() {
 /* ------------------------------------------------------------------ */
 /** 把 SQLite 里的偏好应用到内存与 DOM；启动和旧数据迁移后各跑一次 */
 function applyPrefs() {
-  const savedFont = Number(prefs.font);
-  if (savedFont) {
-    state.fontSize = savedFont;
-    VIEW_ROOT?.style.setProperty('--card-font', savedFont + 'px');
-  }
+  // 字号以全局主题配置为准；旧版 prefs.font 仅在按过 +/- 时由 applyFont 同步写入
+  state.fontSize = getAppearance().font;
+  VIEW_ROOT?.style.setProperty('--card-font', `${state.fontSize}px`);
   const splitPct = Number(prefs.split);
   if (splitPct) el.split.style.setProperty('--left-w', clamp(splitPct, 25, 78) + '%');
   state.cfg = loadCfg();

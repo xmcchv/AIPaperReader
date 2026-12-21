@@ -1,0 +1,765 @@
+/* ==========================================================================
+   全局外观与统一设置页。
+   默认主题沿用当前配置；data-skin=glass 为 Windows 11 Acrylic 毛玻璃，
+   data-skin=liquid 为 iOS 26 Liquid Glass 液态玻璃。
+   ========================================================================== */
+
+:root {
+  --app-font: 14px;
+  --app-radius: 12px;
+  --glass-blur: 18px;
+}
+
+body {
+  font-size: var(--app-font);
+}
+
+.dialog {
+  border-radius: calc(var(--app-radius) + 4px);
+}
+
+.modal-card {
+  border-radius: calc(var(--app-radius) + 2px);
+}
+
+.btn,
+.field input,
+.field select,
+.field textarea,
+.theme-skin {
+  border-radius: calc(var(--app-radius) * 0.7);
+}
+
+/* ------------------------------ 统一设置页 ------------------------------ */
+
+dialog.unified-settings {
+  width: min(820px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(88vh, 900px);
+  padding: 0;
+  overflow: hidden;
+}
+
+dialog.unified-settings[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.unified-settings-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(88vh, 900px);
+  flex: 1;
+}
+
+.unified-settings-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 22px 10px;
+}
+
+.unified-settings-title {
+  min-width: 0;
+}
+
+.unified-settings-title h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.unified-settings-title p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.unified-settings-close {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.unified-settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.unified-settings .app-settings-tab {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 9px 14px 11px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.unified-settings .app-settings-tab:hover {
+  color: var(--text);
+  background: transparent;
+}
+
+.unified-settings .app-settings-tab.active {
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.unified-settings .app-settings-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.unified-settings-panels {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 22px;
+}
+
+.unified-settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.unified-settings-panel[hidden] {
+  display: none !important;
+}
+
+/* ---------------------- 统一设置页里的旧表单适配 ---------------------- */
+
+/* 翻译设置：原 #view-translate 的弹窗样式是局部作用域的，搬过来后补齐别名变量 */
+.translate-settings-surface {
+  --ink: var(--text);
+  --ink-2: var(--text-dim);
+  --ink-3: var(--muted);
+  --line-2: var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+}
+
+.translate-settings-surface .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+}
+
+.translate-settings-surface .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.translate-settings-surface .field > span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.translate-settings-surface .field input,
+.translate-settings-surface .field select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--app-radius) * 0.62);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.translate-settings-surface .field input:focus,
+.translate-settings-surface .field select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.translate-settings-surface .note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.translate-settings-surface .note.warn {
+  color: var(--warn);
+}
+
+.translate-settings-surface .switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.translate-settings-surface .switch input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.translate-settings-surface .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.translate-settings-surface .test-result {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.translate-settings-surface .test-result.ok {
+  color: var(--ok);
+}
+
+.translate-settings-surface .test-result.err {
+  color: var(--danger);
+}
+
+.translate-settings-surface .dim {
+  color: var(--muted);
+}
+
+.translate-settings-surface .small {
+  font-size: 11.5px;
+}
+
+.translate-settings-surface .modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 精读 AI 配置：原 dialog-body 去掉内边距，融入 Tab 容器 */
+.unified-paper-source.dialog-body {
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+  gap: 12px;
+}
+
+/* 知识图谱模型配置：折叠在精读 AI 配置下面 */
+.unified-kg-settings {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+
+.unified-kg-settings > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.unified-kg-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.unified-kg-settings > summary::before {
+  content: '▸';
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.unified-kg-settings[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.unified-kg-settings > summary small {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.unified-kg-settings .unified-kg-surface.kg-view {
+  display: block;
+  height: auto;
+  margin-top: 12px;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  color: var(--text);
+}
+
+.unified-kg-settings .dialog-body {
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.unified-kg-settings .dialog-foot {
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* ------------------------------ 主题控件 ------------------------------- */
+
+.theme-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.theme-panel-note {
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--accent-soft);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.theme-panel-note strong {
+  color: var(--accent);
+}
+
+.theme-skin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.theme-skin {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.theme-skin:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  transform: translateY(-1px);
+}
+
+.theme-skin.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.theme-skin strong {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.theme-skin small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.theme-skin-preview {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 42px;
+  padding: 6px;
+  margin-bottom: 3px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.theme-skin-preview i {
+  display: block;
+  flex: 1;
+  height: 65%;
+  border-radius: 4px;
+}
+
+.skin-default {
+  background: linear-gradient(135deg, #2b3444, #111827);
+  border: 1px solid #41506a;
+}
+
+.skin-default i {
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* Windows 11 Acrylic：低饱和亚克力 + 细噪声 */
+.skin-glass {
+  background-color: #3a4656;
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.02) 48%, rgba(10, 14, 22, 0.26)),
+    radial-gradient(circle at 82% 28%, rgba(130, 190, 255, 0.42), transparent 48%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.skin-glass i {
+  background: rgba(242, 246, 252, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+/* iOS 26 Liquid Glass：高饱和环境光 + 高光透镜 */
+.skin-liquid {
+  background: radial-gradient(circle at 18% 20%, #ff8ad8, transparent 48%),
+    radial-gradient(circle at 82% 78%, #59e6f5, transparent 50%),
+    linear-gradient(135deg, #6d5cff, #ff7cc8 55%, #52d8ff);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 3px 10px rgba(100, 90, 255, 0.28);
+}
+
+.skin-liquid i {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.24) 46%, rgba(255, 255, 255, 0.08));
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 8px rgba(30, 20, 90, 0.2);
+}
+
+.theme-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.theme-field-grid .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.theme-field-grid .field span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.theme-field-grid input[type='color'] {
+  height: 34px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--app-radius) * 0.62);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+
+.theme-range {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.theme-range > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.theme-range b {
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-range input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.theme-range small {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.theme-range.disabled {
+  opacity: 0.48;
+}
+
+.theme-range.disabled input[type='range'] {
+  cursor: not-allowed;
+}
+
+.theme-panel-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.theme-summary {
+  flex: 1;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Windows 11 毛玻璃（Acrylic 亚克力）
+   低饱和、中性偏冷的亚克力层 + 轻微颗粒噪声 + 柔和高光边缘
+   ========================================================================== */
+
+html[data-skin='glass'] {
+  --win-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
+}
+
+html[data-skin='glass'][data-theme='dark'] {
+  --glass-line: rgba(255, 255, 255, 0.11);
+  --glass-glint: rgba(255, 255, 255, 0.15);
+  --glass-orb-a: rgba(84, 142, 206, 0.42);
+  --glass-orb-b: rgba(106, 124, 176, 0.36);
+  --panel: color-mix(in srgb, var(--bg) 64%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 52%, transparent);
+  --bg-soft: color-mix(in srgb, var(--bg) 76%, transparent);
+  --line: var(--glass-line);
+  --line-soft: rgba(255, 255, 255, 0.06);
+}
+
+html[data-skin='glass'][data-theme='light'] {
+  --glass-line: rgba(60, 78, 104, 0.15);
+  --glass-glint: rgba(255, 255, 255, 0.72);
+  --glass-orb-a: rgba(150, 185, 224, 0.36);
+  --glass-orb-b: rgba(196, 208, 224, 0.32);
+  --panel: color-mix(in srgb, var(--bg) 74%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 64%, transparent);
+  --bg-soft: color-mix(in srgb, var(--bg) 82%, transparent);
+  --line: var(--glass-line);
+  --line-soft: rgba(60, 78, 104, 0.08);
+}
+
+html[data-skin='glass'] body {
+  background-color: var(--bg);
+  background-image: var(--win-noise),
+    radial-gradient(ellipse 70% 60% at 12% 8%, var(--glass-orb-a), transparent 62%),
+    radial-gradient(ellipse 65% 55% at 90% 92%, var(--glass-orb-b), transparent 64%),
+    linear-gradient(135deg, color-mix(in srgb, var(--bg) 82%, #2f5577), var(--bg) 46%, color-mix(in srgb, var(--bg) 84%, #274b63));
+  background-size: 160px 160px, cover, cover, cover;
+  background-attachment: fixed;
+}
+
+html[data-skin='glass'][data-theme='light'] body {
+  background-image: var(--win-noise),
+    radial-gradient(ellipse 70% 60% at 12% 8%, var(--glass-orb-a), transparent 62%),
+    radial-gradient(ellipse 65% 55% at 90% 92%, var(--glass-orb-b), transparent 64%),
+    linear-gradient(135deg, color-mix(in srgb, var(--bg) 84%, #d6e7fb), var(--bg) 46%, color-mix(in srgb, var(--bg) 86%, #e4e0f8));
+}
+
+html[data-skin='glass'] :is(#view-translate, #view-paper, #view-kg, .app-main) {
+  background: transparent;
+}
+
+html[data-skin='glass'] :is(#sidebar, .app-topbar, .dialog, .modal-card, .pane-head, .side-head,
+  .kg-view .rail, .kg-view .stage-toolbar, .kg-view .detail, .kg-view .graph-switch) {
+  background-color: var(--panel);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02) 42%, transparent),
+    linear-gradient(135deg, rgba(110, 160, 220, 0.08), transparent 55%);
+  backdrop-filter: blur(calc(var(--glass-blur) * 1.45)) saturate(128%) contrast(1.02);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.45)) saturate(128%) contrast(1.02);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 var(--glass-glint), 0 1px 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+html[data-skin='glass'] :is(.btn:not(.primary):not(.ghost), .field input, .field select, .field textarea, .theme-skin) {
+  background-color: color-mix(in srgb, var(--bg) 62%, transparent);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-skin='glass'] .dialog::backdrop {
+  background: rgba(7, 10, 16, 0.42);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* ==========================================================================
+   iOS 26 液态玻璃（Liquid Glass）
+   高饱和环境光背景 + 强模糊折射 + 顶部镜面高光 + 亮边，控件呈半透明玻璃胶囊
+   ========================================================================== */
+
+html[data-skin='liquid'][data-theme='dark'] {
+  --glass-line: rgba(255, 255, 255, 0.38);
+  --glass-glint: rgba(255, 255, 255, 0.62);
+  --glass-orb-a: rgba(255, 92, 190, 0.48);
+  --glass-orb-b: rgba(42, 210, 255, 0.44);
+  --glass-orb-c: rgba(126, 92, 255, 0.42);
+  --liquid-surface: rgba(18, 22, 42, 0.46);
+  --liquid-control: rgba(28, 34, 60, 0.44);
+  --liquid-sheen: rgba(255, 255, 255, 0.26);
+  --liquid-control-sheen: rgba(255, 255, 255, 0.14);
+  --liquid-control-line: rgba(255, 255, 255, 0.28);
+  --liquid-backdrop: blur(calc(var(--glass-blur) * 1.2)) saturate(195%) brightness(1.03) contrast(1.05);
+  --liquid-shadow: 0 24px 56px rgba(0, 0, 0, 0.34), 0 6px 22px rgba(100, 120, 255, 0.24);
+  --panel: color-mix(in srgb, var(--bg) 54%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 44%, transparent);
+  --bg-soft: color-mix(in srgb, var(--bg) 60%, transparent);
+  --line: var(--glass-line);
+  --line-soft: rgba(255, 255, 255, 0.16);
+}
+
+html[data-skin='liquid'][data-theme='light'] {
+  --glass-line: rgba(255, 255, 255, 0.74);
+  --glass-glint: rgba(255, 255, 255, 0.94);
+  --glass-orb-a: rgba(255, 126, 202, 0.46);
+  --glass-orb-b: rgba(74, 220, 255, 0.44);
+  --glass-orb-c: rgba(154, 128, 255, 0.36);
+  --liquid-surface: rgba(255, 255, 255, 0.34);
+  --liquid-control: rgba(255, 255, 255, 0.48);
+  --liquid-sheen: rgba(255, 255, 255, 0.72);
+  --liquid-control-sheen: rgba(255, 255, 255, 0.46);
+  --liquid-control-line: rgba(255, 255, 255, 0.55);
+  --liquid-backdrop: blur(calc(var(--glass-blur) * 1.15)) saturate(190%) brightness(1.05) contrast(1.03);
+  --liquid-shadow: 0 22px 52px rgba(50, 70, 130, 0.20), 0 4px 18px rgba(120, 100, 255, 0.18);
+  --panel: color-mix(in srgb, var(--bg) 50%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 40%, transparent);
+  --bg-soft: color-mix(in srgb, var(--bg) 64%, transparent);
+  --line: var(--glass-line);
+  --line-soft: rgba(255, 255, 255, 0.42);
+}
+
+html[data-skin='liquid'] body {
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at 14% 16%, var(--glass-orb-a), transparent 40%),
+    radial-gradient(circle at 84% 10%, var(--glass-orb-b), transparent 36%),
+    radial-gradient(circle at 52% 94%, var(--glass-orb-c), transparent 44%),
+    linear-gradient(140deg, color-mix(in srgb, var(--bg) 78%, #260c45), var(--bg) 48%, color-mix(in srgb, var(--bg) 80%, #062f42));
+  background-attachment: fixed;
+}
+
+html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, .app-main) {
+  background: transparent;
+}
+
+html[data-skin='liquid'] .dialog,
+html[data-skin='liquid'] .modal-card {
+  border-radius: calc(var(--app-radius) + 12px);
+}
+
+html[data-skin='liquid'] :is(#sidebar, .app-topbar, .dialog, .modal-card, .pane-head, .side-head,
+  .kg-view .rail, .kg-view .stage-toolbar, .kg-view .detail, .kg-view .graph-switch) {
+  background-color: var(--liquid-surface);
+  background-image: radial-gradient(130% 160% at 6% -18%, var(--liquid-sheen), transparent 44%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 42%, rgba(140, 190, 255, 0.08) 100%);
+  backdrop-filter: var(--liquid-backdrop);
+  -webkit-backdrop-filter: var(--liquid-backdrop);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1.5px 0 var(--glass-glint), inset 0 22px 32px -24px var(--liquid-sheen),
+    inset 1px 0 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.18), var(--liquid-shadow);
+}
+
+html[data-skin='liquid'] :is(#sidebar, .app-topbar) {
+  background-image: radial-gradient(90% 180% at 5% -80%, var(--liquid-sheen), transparent 55%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
+}
+
+html[data-skin='liquid'] :is(.btn:not(.primary):not(.ghost), .field input, .field select, .field textarea, .theme-skin, .app-settings-tab.active) {
+  background-color: var(--liquid-control);
+  background-image: linear-gradient(180deg, var(--liquid-control-sheen), rgba(255, 255, 255, 0.02));
+  border-color: var(--liquid-control-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 2px 10px rgba(30, 40, 90, 0.10);
+  backdrop-filter: blur(14px) saturate(170%);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+}
+
+html[data-skin='liquid'] .btn.primary {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.06) 48%, transparent),
+    linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: rgba(255, 255, 255, 0.40);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 6px 20px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+html[data-skin='liquid'] .unified-settings .app-settings-tab.active {
+  color: var(--accent);
+  background: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+html[data-skin='liquid'] .dialog::backdrop {
+  background: rgba(8, 10, 28, 0.28);
+  backdrop-filter: blur(8px) saturate(130%);
+  -webkit-backdrop-filter: blur(8px) saturate(130%);
+}
+
+/* ------------------------------ 图谱变量适配 ------------------------------ */
+
+html[data-skin='glass'][data-theme='dark'] .kg-view,
+html[data-skin='liquid'][data-theme='dark'] .kg-view {
+  --panel: color-mix(in srgb, var(--bg) 58%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 46%, transparent);
+  --panel-3: color-mix(in srgb, var(--bg) 38%, transparent);
+  --border: var(--glass-line);
+  --border-soft: var(--line-soft);
+  --graph-bg: color-mix(in srgb, var(--bg) 66%, transparent);
+  --node-bg: color-mix(in srgb, var(--bg) 62%, transparent);
+  --node-border: var(--glass-line);
+}
+
+html[data-skin='glass'][data-theme='light'] .kg-view,
+html[data-skin='liquid'][data-theme='light'] .kg-view {
+  --panel: color-mix(in srgb, var(--bg) 72%, transparent);
+  --panel-2: color-mix(in srgb, var(--bg) 60%, transparent);
+  --panel-3: color-mix(in srgb, var(--bg) 50%, transparent);
+  --border: var(--glass-line);
+  --border-soft: var(--line-soft);
+  --graph-bg: color-mix(in srgb, var(--bg) 76%, transparent);
+  --node-bg: color-mix(in srgb, var(--bg) 70%, transparent);
+  --node-border: var(--glass-line);
+}
+
+html[data-skin='glass'] .kg-view .node rect,
+html[data-skin='liquid'] .kg-view .node rect {
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.12));
+}

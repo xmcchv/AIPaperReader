@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/shell.css" />
     <link rel="stylesheet" href="/theme.css" />
     <link rel="stylesheet" href="/ui.css" />
+    <link rel="stylesheet" href="/appearance.css" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234da3ff'/%3E%3Cpath d='M9 22V10h8a4 4 0 0 1 0 8h-4' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"
@@ -911,6 +912,29 @@
     </div>
 
     </div>
+
+    <!-- 统一设置页：翻译设置 / 精读 AI 配置 / 主题 -->
+    <dialog id="unified-settings" class="dialog unified-settings" aria-label="设置">
+      <div class="unified-settings-shell">
+        <header class="unified-settings-head">
+          <div class="unified-settings-title">
+            <h3>设置</h3>
+            <p>翻译、精读 AI 与主题外观统一在这里配置</p>
+          </div>
+          <button type="button" class="btn icon ghost unified-settings-close" data-unified-close title="关闭" aria-label="关闭设置">✕</button>
+        </header>
+        <div class="app-settings-tabs unified-settings-tabs" role="tablist" aria-label="设置分类">
+          <button type="button" class="app-settings-tab active" data-settings-tab="translate" role="tab" aria-selected="true">翻译设置</button>
+          <button type="button" class="app-settings-tab" data-settings-tab="ai" role="tab" aria-selected="false">精读 AI 配置</button>
+          <button type="button" class="app-settings-tab" data-settings-tab="theme" role="tab" aria-selected="false">主题</button>
+        </div>
+        <div class="unified-settings-panels">
+          <section class="unified-settings-panel" data-settings-panel="translate" role="tabpanel" aria-label="翻译设置"></section>
+          <section class="unified-settings-panel" data-settings-panel="ai" role="tabpanel" aria-label="精读 AI 配置" hidden></section>
+          <section class="unified-settings-panel" data-settings-panel="theme" role="tabpanel" aria-label="主题" hidden></section>
+        </div>
+      </div>
+    </dialog>
 
     <script type="module" src="/app.js"></script>
     <script type="module" src="/kg/app.js"></script>
