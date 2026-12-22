@@ -271,14 +271,25 @@ try {
   assert('三视图选中态有高亮', navUi.activeView === 'translate' && navUi.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(navUi));
   assert('右侧译文栏可收起与展开', navUi.hasToggle && !navUi.beforeHidden && navUi.afterHidden && navUi.restored, JSON.stringify(navUi));
 
-  // 11. 两页顶栏开关样式统一：展开态都有强调色胶囊，收起态都朴素
-  const toggles = JSON.parse(await evaluate(`(() => {
-    const ids = ['btnSidebar', 'btn-cards-toggle', 'btn-sidebar-toggle', 'btn-diagram-toggle'];
+  // 11. 两页顶栏开关样式统一：同一视图内两个按钮的边框/背景一致，
+  //     且两页视图切换容器边框一致
+  const toggles = JSON.parse(await evaluate(`(async () => {
     const read = (id) => { const e = document.getElementById(id); if (!e) return null; const cs = getComputedStyle(e); return { id, bg: cs.backgroundColor, border: cs.borderColor, radius: cs.borderRadius }; };
-    return JSON.stringify(ids.map(read).filter(Boolean));
+    window.paperlens.setView('translate');
+    await new Promise(r => setTimeout(r, 250));
+    const t = [read('btnSidebar'), read('btn-cards-toggle')].filter(Boolean);
+    const tSwitch = read2(document.querySelector('#view-translate .app-switch'));
+    window.paperlens.setView('paper');
+    await new Promise(r => setTimeout(r, 250));
+    const p = [read('btn-sidebar-toggle'), read('btn-diagram-toggle')].filter(Boolean);
+    const pSwitch = read2(document.querySelector('#view-paper .app-switch'));
+    function read2(e) { const cs = getComputedStyle(e); return { border: cs.borderColor, bg: cs.backgroundColor, bw: cs.borderWidth }; }
+    return JSON.stringify({ t, p, tSwitch, pSwitch });
   })()`));
-  const withBg = toggles.filter((t) => t.bg !== 'rgba(0, 0, 0, 0)');
-  assert('顶栏开关样式统一', withBg.length === toggles.length && new Set(withBg.map((t) => t.bg)).size === 1, JSON.stringify(toggles));
+  const pairEqual = (pair) => pair.length === 2 && pair[0].border === pair[1].border && pair[0].bg === pair[1].bg && pair[0].radius === pair[1].radius;
+  assert('翻译页两个按钮样式一致', pairEqual(toggles.t), JSON.stringify(toggles.t));
+  assert('精读页两个按钮样式一致', pairEqual(toggles.p), JSON.stringify(toggles.p));
+  assert('两页视图切换边框一致', JSON.stringify(toggles.tSwitch) === JSON.stringify(toggles.pSwitch), JSON.stringify({ t: toggles.tSwitch, p: toggles.pSwitch }));
 
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {

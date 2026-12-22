@@ -57,13 +57,22 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-/* 视图切换：从「三颗药丸」改成真正的分段控件 */
+/* 视图切换：从「三颗药丸」改成真正的分段控件。
+   三视图共用同一份样式，容器边框/背景统一，避免两页观感不一致。 */
 .app-switch {
   gap: 2px;
   padding: 3px;
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 9px;
+}
+#view-translate .app-switch,
+#view-paper .app-switch,
+#view-kg .app-switch {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 3px;
 }
 
 .app-switch button {
