@@ -116,7 +116,10 @@ html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(
 #view-translate .split { flex: 1 1 auto;
   display: flex;
   min-height: 0;
-  --left-w: 55%; }
+  --left-w: 55%;
+  transition: --left-w 0.2s ease; }
+body.cards-collapsed #view-translate .split .pane-pdf { flex: 1 1 100%; }
+body.cards-collapsed #view-translate .split .divider, body.cards-collapsed #view-translate .split .cards { display: none; }
 #view-translate .pane { display: flex;
   flex-direction: column;
   min-width: 0;

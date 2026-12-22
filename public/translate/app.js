@@ -92,6 +92,8 @@ const state = {
   rememberDoc: prefs.remember !== '0',
   // 左侧历史文档栏
   sidebarOpen: prefs.sidebar !== '0',
+  // 右侧译文栏：默认展开，prefs.cards === '0' 时收起
+  cardsOpen: prefs.cards !== '0',
   history: [],
   historyFilter: '',
   historySig: '',
@@ -325,6 +327,24 @@ function relTime(ts) {
   const pad = (n) => String(n).padStart(2, '0');
   const y = dt.getFullYear() === new Date().getFullYear() ? '' : `${dt.getFullYear()}-`;
   return `${y}${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
+
+/** 展开 / 收起右侧译文栏；隐藏时 PDF 占满，按钮状态/aria 同步 */
+function applyCards(open, { persist = true } = {}) {
+  state.cardsOpen = Boolean(open);
+  document.body.classList.toggle('cards-collapsed', !state.cardsOpen);
+  const btn = $('#btn-cards-toggle');
+  if (btn) {
+    btn.classList.toggle('on', state.cardsOpen);
+    btn.setAttribute('aria-pressed', String(state.cardsOpen));
+    btn.title = state.cardsOpen ? '隐藏右侧译文栏' : '显示右侧译文栏';
+  }
+  if (persist) setPref('cards', state.cardsOpen ? '1' : '0');
+  clearTimeout(sidebarTimer);
+  sidebarTimer = setTimeout(() => {
+    positionBars();
+    if (state.autoFit && state.pages.length) $('#btnFit')?.click();
+  }, 220);
 }
 
 /** 展开 / 收起左侧历史栏；persist=false 用于启动时按已存偏好还原，不重复写库 */
@@ -4224,6 +4244,7 @@ function bind() {
   // 历史文档栏
   $('#btnSidebar').onclick = () => applySidebar(!state.sidebarOpen);
   $('#btnSideCollapse').onclick = () => applySidebar(false);
+  $('#btn-cards-toggle').onclick = () => applyCards(!state.cardsOpen);
   $('#btnSideOpen').onclick = () => el.fileInput.click();
   $('#btnSideRefresh').onclick = () => {
     refreshHistory();
@@ -4551,6 +4572,7 @@ function applyPrefs() {
   // 侧栏开合已经由外壳统一管理（localStorage: paperlens.sidebar）
   // 这里只把状态同步过来，避免旧的 translate 偏好把共用的侧栏又收起来
   applySidebar(!document.body.classList.contains('sidebar-collapsed'), { persist: false });
+  applyCards(prefs.cards !== '0', { persist: false });
 }
 
 async function boot() {

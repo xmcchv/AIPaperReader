@@ -22,6 +22,11 @@ const SIDEBAR_ICON = `
     <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
   </svg>`;
 
+const CARDS_ICON = `
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>
+  </svg>`;
+
 const DIAGRAM_ICON = `
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="9" width="6" height="6" rx="1"/><rect x="16" y="3" width="6" height="6" rx="1"/><rect x="16" y="15" width="6" height="6" rx="1"/><path d="M8 12h4a2 2 0 0 0 2-2V8m-6 6h4a2 2 0 0 1 2 2v2"/>
@@ -78,6 +83,15 @@ function diagramToggleHtml(view) {
     </button>`;
 }
 
+/** 翻译视图：展开/收起右侧译文栏，与历史论文按钮同款，放在侧栏按钮与视图切换之间 */
+function cardsToggleHtml(view) {
+  if (view !== 'translate') return '';
+  return `
+    <button id="btn-cards-toggle" class="btn icon" type="button" title="显示或隐藏右侧译文栏" aria-label="显示或隐藏右侧译文栏" aria-pressed="true">
+      ${CARDS_ICON}
+    </button>`;
+}
+
 function brandHtml(view) {
   if (view === 'kg') {
     return `
@@ -122,7 +136,7 @@ function init() {
   for (const header of document.querySelectorAll('[data-topbar]')) {
     const view = header.dataset.topbar;
     if (!VIEWS.includes(view)) continue;
-    header.insertAdjacentHTML('afterbegin', sidebarHtml(view) + diagramToggleHtml(view) + NAV + brandHtml(view));
+    header.insertAdjacentHTML('afterbegin', sidebarHtml(view) + cardsToggleHtml(view) + diagramToggleHtml(view) + NAV + brandHtml(view));
     header.insertAdjacentHTML('beforeend', utilsHtml());
   }
 }

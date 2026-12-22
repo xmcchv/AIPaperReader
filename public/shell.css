@@ -255,6 +255,19 @@ body.sidebar-collapsed #btn-sidebar-toggle {
   color: var(--muted);
 }
 
+/* 右侧译文栏开关：与历史论文按钮同款，收起态降低亮度 */
+#btn-cards-toggle {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+}
+#btn-cards-toggle:hover { color: var(--accent); }
+body.cards-collapsed #btn-cards-toggle { color: var(--muted); }
+
 /* 翻译设置里的错误提示（Key 保存失败、缺主密码等） */
 #view-translate #cfgNote.warn {
   color: var(--danger);

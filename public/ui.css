@@ -81,11 +81,12 @@ body {
   color: var(--text);
 }
 
+/* 选中态：与侧栏按钮同款的强调色胶囊，保证深色/浅色下都能一眼看出当前视图 */
 .app-switch button.active {
-  background: var(--panel);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  color: var(--accent);
   font-weight: 600;
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 /* ------------------------------- 按钮 ---------------------------------- */

@@ -390,7 +390,18 @@ body.sidebar-collapsed .sidebar { width: 0; border-right-color: transparent; }
   display: flex;
   min-height: 0;
   --left-w: 55%;
+  transition: --left-w 0.2s ease;
 }
+
+/* 右侧译文栏收起：PDF 占满工作区，分隔条与译文栏向右隐藏 */
+body.cards-collapsed .split .pane-pdf {
+  flex: 1 1 100%;
+}
+body.cards-collapsed .split .divider,
+body.cards-collapsed .split .cards {
+  display: none;
+}
+
 
 .pane {
   display: flex;

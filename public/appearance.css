@@ -1032,6 +1032,14 @@ html[data-skin='liquid'] .app-switch {
   border-color: var(--lg-line);
 }
 
+/* 选中视图用强调色胶囊 + 内高光，与侧栏选中标签一致 */
+html[data-skin='liquid'] .app-switch button.active {
+  background-color: color-mix(in srgb, var(--app-accent) 16%, var(--lg-content));
+  color: var(--app-accent);
+  box-shadow: inset 0 1px 0 var(--lg-specular),
+    inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 26%, transparent);
+}
+
 /* 小元素（图标、字形）随下方亮度由浅变深以保证可辨 */
 html[data-skin='liquid'] :is(.btn.icon svg, .app-switch button.active,
   #sidebar .side-tab.active, .theme-range b) {

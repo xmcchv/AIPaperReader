@@ -247,6 +247,30 @@ try {
   assert('精读页点击不跳翻译页', independent.viewAfter === 'paper', JSON.stringify(independent));
   assert('精读页选中态独立更新', independent.paperIdAfter === independent.tid && independent.activeAfter === independent.tid, JSON.stringify(independent));
 
+  // 10. 三视图切换选中态 + 右侧译文栏开关
+  const navUi = JSON.parse(await evaluate(`(async () => {
+    window.paperlens.setView('translate');
+    await new Promise(r => setTimeout(r, 250));
+    const active = document.querySelector('.app-switch button.active');
+    const activeView = active?.dataset.view || '';
+    const bg = active ? getComputedStyle(active).backgroundColor : '';
+    const toggle = document.getElementById('btn-cards-toggle');
+    const cards = document.getElementById('cards');
+    // 先确保处于展开态，避免历史测试偏好干扰
+    if (getComputedStyle(cards).display === 'none') toggle?.click();
+    await new Promise(r => setTimeout(r, 250));
+    const beforeHidden = getComputedStyle(cards).display === 'none';
+    toggle?.click();
+    await new Promise(r => setTimeout(r, 300));
+    const afterHidden = getComputedStyle(cards).display === 'none';
+    toggle?.click();
+    await new Promise(r => setTimeout(r, 300));
+    const restored = getComputedStyle(cards).display !== 'none';
+    return JSON.stringify({ activeView, bg, hasToggle: !!toggle, beforeHidden, afterHidden, restored });
+  })()`));
+  assert('三视图选中态有高亮', navUi.activeView === 'translate' && navUi.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(navUi));
+  assert('右侧译文栏可收起与展开', navUi.hasToggle && !navUi.beforeHidden && navUi.afterHidden && navUi.restored, JSON.stringify(navUi));
+
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {
   failures.push('运行异常');
