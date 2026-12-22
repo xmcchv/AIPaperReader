@@ -234,8 +234,12 @@ body[data-view='kg'] #view-kg {
 
 /* -------------------------------- 顶栏按钮 -------------------------------- */
 
+/* 顶栏面板开关统一组件：历史侧栏 / 右侧译文栏 / 图解栏共用一套样式。
+   展开态用强调色胶囊（与视图切换选中态同款），收起态朴素降亮。 */
 #btnSidebar,
-#btn-sidebar-toggle {
+#btn-sidebar-toggle,
+#btn-cards-toggle,
+#btn-diagram-toggle {
   flex: none;
   width: 30px;
   height: 30px;
@@ -243,30 +247,36 @@ body[data-view='kg'] #view-kg {
   display: grid;
   place-items: center;
   color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 8px);
+  transition: background 0.15s var(--ease), color 0.15s var(--ease), border-color 0.15s var(--ease);
 }
 
 #btnSidebar:hover,
-#btn-sidebar-toggle:hover {
+#btn-sidebar-toggle:hover,
+#btn-cards-toggle:hover,
+#btn-diagram-toggle:hover {
   color: var(--accent);
 }
 
-body.sidebar-collapsed #btnSidebar,
-body.sidebar-collapsed #btn-sidebar-toggle {
-  color: var(--muted);
+/* 展开态：三个视图的面板开关一律高亮 */
+body:not(.sidebar-collapsed) #btnSidebar,
+body:not(.sidebar-collapsed) #btn-sidebar-toggle,
+body:not(.cards-collapsed) #btn-cards-toggle,
+body:not(.diagram-collapsed) #btn-diagram-toggle {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
 }
 
-/* 右侧译文栏开关：与历史论文按钮同款，收起态降低亮度 */
-#btn-cards-toggle {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  color: var(--text-dim);
+/* 收起态：降低亮度、去掉胶囊 */
+body.sidebar-collapsed #btnSidebar,
+body.sidebar-collapsed #btn-sidebar-toggle,
+body.cards-collapsed #btn-cards-toggle,
+body.diagram-collapsed #btn-diagram-toggle {
+  color: var(--muted);
 }
-#btn-cards-toggle:hover { color: var(--accent); }
-body.cards-collapsed #btn-cards-toggle { color: var(--muted); }
 
 /* 翻译设置里的错误提示（Key 保存失败、缺主密码等） */
 #view-translate #cfgNote.warn {

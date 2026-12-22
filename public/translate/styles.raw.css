@@ -380,7 +380,7 @@ body.sidebar-collapsed .sidebar { width: 0; border-right-color: transparent; }
 }
 .side-foot .btn.tiny { height: 26px; }
 
-#btnSidebar.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+/* 顶栏按钮样式已统一到 shell.css（展开态胶囊 / 收起态朴素） */
 
 /* ------------------------------------------------------------------ */
 /* 分栏                                                                */

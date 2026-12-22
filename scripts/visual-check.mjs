@@ -271,6 +271,15 @@ try {
   assert('三视图选中态有高亮', navUi.activeView === 'translate' && navUi.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(navUi));
   assert('右侧译文栏可收起与展开', navUi.hasToggle && !navUi.beforeHidden && navUi.afterHidden && navUi.restored, JSON.stringify(navUi));
 
+  // 11. 两页顶栏开关样式统一：展开态都有强调色胶囊，收起态都朴素
+  const toggles = JSON.parse(await evaluate(`(() => {
+    const ids = ['btnSidebar', 'btn-cards-toggle', 'btn-sidebar-toggle', 'btn-diagram-toggle'];
+    const read = (id) => { const e = document.getElementById(id); if (!e) return null; const cs = getComputedStyle(e); return { id, bg: cs.backgroundColor, border: cs.borderColor, radius: cs.borderRadius }; };
+    return JSON.stringify(ids.map(read).filter(Boolean));
+  })()`));
+  const withBg = toggles.filter((t) => t.bg !== 'rgba(0, 0, 0, 0)');
+  assert('顶栏开关样式统一', withBg.length === toggles.length && new Set(withBg.map((t) => t.bg)).size === 1, JSON.stringify(toggles));
+
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {
   failures.push('运行异常');

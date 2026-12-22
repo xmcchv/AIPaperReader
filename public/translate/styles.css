@@ -112,7 +112,6 @@ html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(
   border-radius: 4px;
   color: var(--accent);
   background: var(--accent-soft); }
-#view-translate #btnSidebar.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
 #view-translate .split { flex: 1 1 auto;
   display: flex;
   min-height: 0;

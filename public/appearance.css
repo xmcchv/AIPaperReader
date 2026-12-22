@@ -1040,6 +1040,24 @@ html[data-skin='liquid'] .app-switch button.active {
     inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 26%, transparent);
 }
 
+/* 顶栏面板开关（历史/译文/图解）展开态：两页统一为强调色胶囊 */
+html[data-skin='liquid'] :is(.app-topbar) :is(#btnSidebar, #btn-sidebar-toggle, #btn-cards-toggle, #btn-diagram-toggle) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-skin='liquid'] body:not(.sidebar-collapsed) :is(.app-topbar) :is(#btnSidebar, #btn-sidebar-toggle),
+html[data-skin='liquid'] body:not(.cards-collapsed) :is(.app-topbar) #btn-cards-toggle,
+html[data-skin='liquid'] body:not(.diagram-collapsed) :is(.app-topbar) #btn-diagram-toggle {
+  background-color: color-mix(in srgb, var(--app-accent) 16%, var(--lg-content));
+  border-color: color-mix(in srgb, var(--app-accent) 26%, transparent);
+  box-shadow: inset 0 1px 0 var(--lg-specular);
+  color: var(--app-accent);
+}
+html[data-skin='liquid'] :is(.app-topbar) :is(#btnSidebar, #btn-sidebar-toggle, #btn-cards-toggle, #btn-diagram-toggle):is(:hover, :focus-visible) {
+  color: var(--app-accent);
+}
+
 /* 小元素（图标、字形）随下方亮度由浅变深以保证可辨 */
 html[data-skin='liquid'] :is(.btn.icon svg, .app-switch button.active,
   #sidebar .side-tab.active, .theme-range b) {

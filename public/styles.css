@@ -364,26 +364,7 @@ body.pane-resizing .pane {
   display: none;
 }
 
-/* 图解栏开关与历史论文按钮同款；收起态降低亮度作为视觉反馈 */
-#btn-diagram-toggle {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  color: var(--text-dim);
-}
-
-#btn-diagram-toggle:hover {
-  color: var(--accent);
-}
-
-body.diagram-collapsed #btn-diagram-toggle {
-  color: var(--muted);
-  background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
+/* 图解栏开关样式已统一到 shell.css 的顶栏面板开关组件 */
 
 .pane-head {
   display: flex;
