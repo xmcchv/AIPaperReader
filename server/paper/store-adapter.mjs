@@ -165,7 +165,12 @@ export async function handleStoreApi(req, res, url) {
       if (!project || typeof project !== 'object' || Array.isArray(project)) {
         throw new HttpError(400, 'project 不合法');
       }
-      ensurePaper(id, { title: String(project.name || ''), kind: 'pdf' });
+      // 前端在文件还没解析完时可能写出空 name；此时保留库里已有 title，
+      // 否则 title 被清空后 getPdf 的文件名会退化成 id.pdf。
+      const incomingName = String(project.name || '').trim();
+      const existingTitle = getPaper(id)?.title || '';
+      const title = incomingName || existingTitle;
+      ensurePaper(id, { title, kind: 'pdf' });
       if (Array.isArray(project.translations)) {
         mergeTranslations(id, project.translations, { replace: true });
       }
@@ -173,7 +178,7 @@ export async function handleStoreApi(req, res, url) {
       conn
         .prepare('UPDATE papers SET title = ?, pages = ?, chars = ?, seg_overrides_json = ?, updated_at = ? WHERE id = ?')
         .run(
-          String(project.name || '').slice(0, 300),
+          title.slice(0, 300),
           Number(project.pages || 0),
           Number(project.chars || 0),
           JSON.stringify(project.overrides || {}),

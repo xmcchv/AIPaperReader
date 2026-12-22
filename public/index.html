@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PaperLens · 论文精读 + 知识图谱</title>
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/tokens.css" />
     <link rel="stylesheet" href="/kg/styles.scoped.css" />
     <link rel="stylesheet" href="/sidebar.css" />
     <link rel="stylesheet" href="/translate/styles.css" />
@@ -86,9 +87,9 @@
 
 <div class="workspace">
   <!-- 切换论文时的整页加载蒙版：与精读页一致，覆盖左右面板直到切换成功 -->
-  <div id="translate-loading" class="translate-loading" hidden role="status" aria-live="polite">
-    <div class="translate-loading-inner">
-      <span class="translate-loading-spinner" aria-hidden="true"></span>
+  <div id="translate-loading" class="translate-loading ui-loading" hidden role="status" aria-live="polite">
+    <div class="translate-loading-inner ui-loading-inner">
+      <span class="translate-loading-spinner ui-loading-spinner" aria-hidden="true"></span>
       <span id="translate-loading-text">正在打开论文…</span>
     </div>
   </div>
@@ -130,7 +131,7 @@
     <div class="pdf-scroll" id="pdfScroll">
       <div class="pages" id="pages"></div>
 
-      <div class="empty" id="empty">
+      <div class="empty" id="empty" data-overlay="empty">
         <div class="empty-inner">
           <div class="empty-icon">
             <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
@@ -295,9 +296,9 @@
 
     <main class="workspace">
       <!-- 切换论文时的加载进度遮罩：覆盖三个面板，避免用户以为卡住 -->
-      <div id="paper-loading" class="paper-loading" hidden role="status" aria-live="polite">
-        <div class="paper-loading-inner">
-          <span class="paper-loading-spinner" aria-hidden="true"></span>
+      <div id="paper-loading" class="paper-loading ui-loading" hidden role="status" aria-live="polite">
+        <div class="paper-loading-inner ui-loading-inner">
+          <span class="paper-loading-spinner ui-loading-spinner" aria-hidden="true"></span>
           <span id="paper-loading-text">正在打开论文…</span>
         </div>
       </div>
@@ -914,7 +915,7 @@
     </div>
 
     <!-- 统一设置页：翻译设置 / 精读 AI 配置 / 主题 -->
-    <dialog id="unified-settings" class="dialog unified-settings" aria-label="设置">
+    <dialog id="unified-settings" class="dialog unified-settings" data-overlay="dialog" aria-label="设置">
       <div class="unified-settings-shell">
         <header class="unified-settings-head">
           <div class="unified-settings-title">
@@ -935,6 +936,21 @@
         </div>
       </div>
     </dialog>
+
+    <!-- Liquid Glass 折射位移 + 边缘色散滤镜（仅供 backdrop-filter 引用） -->
+    <svg class="liquid-glass-defs" aria-hidden="true" focusable="false" width="0" height="0">
+      <defs>
+        <filter id="lg-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.014 0.02" numOctaves="2" seed="11" result="lgNoise" />
+          <feDisplacementMap in="SourceGraphic" in2="lgNoise" scale="10" xChannelSelector="R" yChannelSelector="G" result="lgWarp" />
+          <feColorMatrix in="lgWarp" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="lgRed" />
+          <feOffset in="lgRed" dx="0.7" dy="0" result="lgRedShift" />
+          <feColorMatrix in="lgWarp" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" result="lgCyan" />
+          <feOffset in="lgCyan" dx="-0.7" dy="0" result="lgCyanShift" />
+          <feBlend in="lgRedShift" in2="lgCyanShift" mode="screen" />
+        </filter>
+      </defs>
+    </svg>
 
     <script type="module" src="/app.js"></script>
     <script type="module" src="/kg/app.js"></script>

@@ -86,6 +86,7 @@ const state = {
   orderPage: 0,
   // 本地工程：当前文档指纹、已保存译文（原文 → 译文）、PDF 原件副本
   docId: '',
+  switchingDocId: '',
   zhMap: new Map(),
   pdfBuf: null,
   rememberDoc: prefs.remember !== '0',
@@ -404,15 +405,26 @@ function renderHistory() {
   for (const h of items) box.appendChild(historyItem(h));
 }
 
+// 共享历史列表只在高亮上区分视图：切视图或精读页换了论文时重绘
+window.addEventListener('paperlens:viewchange', renderHistory);
+window.addEventListener('paperlens:paperchange', renderHistory);
+
 function historyItem(h) {
   const confirming = state.historyConfirm === h.id;
+  // 列表内容共享，但选中态按当前视图各自取：
+  // 翻译页看 state.docId，精读页看 state.paperId，互不覆盖。
+  const activeId = isActive()
+    ? state.docId
+    : (window.paperlens?.getPaperId?.() || '');
+  const active = h.id === activeId;
+  const loading = isActive() && h.id === state.switchingDocId;
   const row = document.createElement('div');
   row.className =
-    'hitem' + (h.id === state.docId ? ' active' : '') + (confirming ? ' confirming' : '');
+    'hitem' + (active ? ' active' : '') + (loading ? ' loading' : '') + (confirming ? ' confirming' : '');
   row.dataset.id = h.id;
   row.setAttribute('role', 'listitem');
   row.tabIndex = 0;
-  if (h.id === state.docId) row.setAttribute('aria-current', 'true');
+  if (active) row.setAttribute('aria-current', 'true');
 
   const title = document.createElement('div');
   title.className = 'hitem-title';
@@ -444,6 +456,12 @@ function historyItem(h) {
     badge.textContent = '无 PDF';
     badge.title = '这篇只存了分段与译文；重新打开同名 PDF 即可接着读';
     meta.appendChild(badge);
+  }
+  if (loading) {
+    const mark = document.createElement('span');
+    mark.className = 'hloading';
+    mark.textContent = '加载中…';
+    meta.appendChild(mark);
   }
   row.appendChild(meta);
 
@@ -508,42 +526,52 @@ function historyItem(h) {
 /** 从历史栏切换论文：读回 PDF 原件，openFile 会按指纹接上分段、顺序与译文 */
 async function openFromHistory(id) {
   if (!id) return;
-  // 侧栏历史在两个视图间共用：点哪篇就把精读页的「当前论文」也切到哪篇。
-  // 以前翻译视图只走 openFile，精读页的正文/精读/图解仍是上一篇，切回去就像没加载。
-  // 这里立即发起（不阻塞），与下面的翻译文档加载并行，两个视图各自渲染互不干扰。
-  const syncPaper = window.paperlens?.loadPaperById
-    ? window.paperlens.loadPaperById(id).catch(() => false)
-    : Promise.resolve(false);
+  // 翻译页只管自己：不联动精读页，也不共享选中态。
+  // 选中态是翻译页自己的 state.docId；加载态是本地 switchingDocId。
+  const previousId = state.docId;
+  const rollback = () => {
+    state.docId = previousId;
+    state.switchingDocId = '';
+    renderHistory();
+  };
 
+  // 精读页 / 图谱页点击共享历史列表：只让精读页自己加载这篇，不跳到翻译页，
+  // 也不改翻译页的 state.docId（两个视图各自维护选中论文）。
   if (!isActive()) {
-    await syncPaper;
-    window.paperlens?.setView?.('paper');
+    window.paperlens?.loadPaperById?.(id);
     return;
   }
-  if (id === state.docId) {
-    await syncPaper;
+  if (id === state.docId && state.doc && state.pdfBuf) {
     if (window.innerWidth < 900) applySidebar(false);
     return;
   }
-  const item = state.history.find((h) => h.id === id);
-  // 真正要切换文档了，显示整页蒙版；openFile 里的 setBusy 会把阶段进度同步进来
+  // 先把当前文档的挂起改动写出去（用旧 docId），否则 resetDoc 会用新 docId 写空数据
+  flushProjectSave();
+  // 交互顺序：先切换选中态 → 标记加载中 → 显示蒙版 → 加载内容
+  state.docId = id;
+  state.switchingDocId = id;
+  renderHistory();
   showTranslateLoading('正在打开论文…', { switching: true });
+  const item = state.history.find((h) => h.id === id);
   if (item && !item.hasPdf) {
+    rollback();
     hideTranslateLoading();
     toast('这条记录没存 PDF 原件（关着「记住上次文档」或已被删除）。重新打开同一份 PDF 就能接回分段与译文。', 'err');
     return;
   }
   const rec = await getPdf(id);
   if (!rec?.buf) {
+    rollback();
     hideTranslateLoading();
     toast('读不到这份 PDF，可能已被删除', 'err');
     await refreshHistory();
     return;
   }
   await openFile({ name: rec.name || `${item?.name || 'document'}.pdf`, buffer: rec.buf, id });
-  await refreshHistory();
-  await syncPaper;
+  state.switchingDocId = '';
   hideTranslateLoading();
+  await refreshHistory();
+  renderHistory();
   if (window.innerWidth < 900) applySidebar(false);
 }
 
@@ -594,7 +622,7 @@ async function openFile(file) {
   }
 
   setBusy('正在读取文件…');
-  resetDoc();
+  resetDoc({ skipFlush: Boolean(file.buffer) });
 
   try {
     const raw = file.buffer ? file.buffer : await file.arrayBuffer();
@@ -717,9 +745,11 @@ async function openFile(file) {
   }
 }
 
-function resetDoc() {
+function resetDoc({ skipFlush = false } = {}) {
   // 切换文档前把挂起改动写出去：docId 马上会被清空，不能再简单丢掉定时器
-  flushProjectSave();
+  // 从历史列表切换时已在 openFromHistory 里用旧 docId flush 过，这里跳过，
+  // 否则会把空 name 的旧数据写到新 docId 上，把服务端 title 覆盖成空/id。
+  if (!skipFlush) flushProjectSave();
   if (state.doc) {
     try {
       state.doc.destroy();
@@ -1167,6 +1197,9 @@ function projectData(overrides = collectOverrides()) {
 /** 把整包工程数据写进服务端 SQLite，失败由 store 层统一提示 */
 async function saveProjectNow() {
   if (!state.docId) return true;
+  // 文件名还没解析出来时绝不写空 name：服务端会用它覆盖 title，
+  // 一旦覆盖成空，getPdf 的 X-Papertrans-Name 就退化成 id.pdf。
+  if (!state.name) return true;
   const ok = await putProject(state.docId, projectData());
   // 顺带刷新历史列表里的「N 段译文」和排序（防抖，避免每批翻译都重建 DOM）
   if (ok) scheduleHistoryRefresh();

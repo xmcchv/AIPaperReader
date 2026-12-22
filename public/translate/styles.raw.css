@@ -1,41 +1,29 @@
 /* ------------------------------------------------------------------ */
 /* 基础                                                                */
 /* ------------------------------------------------------------------ */
+/* 色板统一从全局 --app-* 核心色与派生色继承，切换配色主题时侧栏/翻译视图同步联动 */
 :root {
-  --bg: #f4f2ed;
-  --panel: #ffffff;
-  --panel-2: #faf9f6;
-  --ink: #1b1c1e;
-  --ink-2: #43474e;
-  --ink-3: #878d96;
-  --line: #e5e1d8;
-  --line-2: #efece5;
-  --accent: #4f46e5;
-  --accent-2: #6366f1;
-  --accent-soft: rgba(79, 70, 229, 0.07);
-  --accent-line: rgba(79, 70, 229, 0.28);
-  --pdf-bg: #dcd8cf;
-  --shadow: 0 1px 2px rgba(20, 20, 25, 0.06), 0 8px 28px rgba(20, 20, 25, 0.08);
+  --bg: var(--app-bg);
+  --panel: var(--app-panel);
+  --panel-2: var(--app-panel-2);
+  --ink: var(--app-text);
+  --ink-2: var(--app-text-dim);
+  --ink-3: var(--app-muted);
+  --line: var(--app-line);
+  --line-2: var(--app-line-soft);
+  --accent: var(--app-accent);
+  --accent-2: var(--app-accent-2);
+  --accent-soft: var(--app-accent-soft);
+  --accent-line: color-mix(in srgb, var(--app-accent) 28%, transparent);
+  --pdf-bg: var(--app-paper-bg);
+  --shadow: var(--app-shadow);
   --card-font: 15px;
   --radius: 10px;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --bg: #141518;
-  --panel: #1b1d21;
-  --panel-2: #202329;
-  --ink: #e9e7e2;
-  --ink-2: #b3b8c0;
-  --ink-3: #767d88;
-  --line: #2b2f36;
-  --line-2: #24272d;
-  --accent: #8b85ff;
-  --accent-2: #a5a0ff;
-  --accent-soft: rgba(139, 133, 255, 0.1);
-  --accent-line: rgba(139, 133, 255, 0.38);
-  --pdf-bg: #0e0f11;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 34px rgba(0, 0, 0, 0.5);
+  --accent-line: color-mix(in srgb, var(--app-accent) 38%, transparent);
   color-scheme: dark;
 }
 
@@ -189,7 +177,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 .sidebar {
-  --side-w: 248px;
+  /* --side-w 只在 shell.css 根级定义，这里只读 */
   flex: 0 0 auto;
   width: var(--side-w);
   display: flex;
@@ -316,6 +304,15 @@ body.sidebar-collapsed .sidebar { width: 0; border-right-color: transparent; }
   text-overflow: ellipsis;
 }
 .hitem-meta .sep { opacity: .45; }
+.hitem.loading { opacity: .72; }
+.hloading {
+  font-size: 10px;
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .hbadge {
   font-size: 10px;
   padding: 0 5px;
@@ -384,10 +381,6 @@ body.sidebar-collapsed .sidebar { width: 0; border-right-color: transparent; }
 .side-foot .btn.tiny { height: 26px; }
 
 #btnSidebar.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
-
-@media (max-width: 1180px) {
-  .sidebar { --side-w: 216px; }
-}
 
 /* ------------------------------------------------------------------ */
 /* 分栏                                                                */
@@ -753,16 +746,26 @@ body.editing.order-mode .card.order-picked .ord { color: #059669; font-weight: 7
   100% { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 }
 
-/* 空态 / 加载 */
+/* 空态 / 加载：遮罩必须完全盖住 PDF 页面，避免正文从背后透出 */
 .empty {
   position: absolute;
   inset: 0;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 40px;
+  background: var(--overlay-block);
 }
-.empty-inner { text-align: center; max-width: 420px; }
+.empty-inner {
+  text-align: center;
+  max-width: 420px;
+  padding: 26px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius);
+  background: var(--overlay-surface);
+  box-shadow: var(--overlay-shadow);
+}
 .empty-icon { color: var(--ink-3); opacity: .55; margin-bottom: 10px; }
 .empty h2 { font-size: 17px; font-weight: 600; margin: 0 0 8px; color: var(--ink); }
 .empty p { margin: 0 0 18px; color: var(--ink-3); font-size: 13px; line-height: 1.7; }

@@ -539,6 +539,8 @@ async function restorePdfFromServer(id, seq = paperSwitchSeq) {
 /** 把论文库记录贴回界面：正文、精读、结构化、追问、PDF */
 function applyPaperRecord(record, seq = paperSwitchSeq) {
   state.paperId = record.id;
+  // 共享历史列表的高亮随精读页选中论文更新（不改动翻译页 state.docId）
+  window.dispatchEvent(new Event('paperlens:paperchange'));
   localStorage.setItem(LS_LAST_PAPER, record.id);
   // 必须在 setPaper() 之前恢复：setPaper 内部有延迟保存，
   // 若此时 readingUsage / outline 还是旧值，会把库里正确的数据覆盖掉
@@ -647,7 +649,9 @@ async function loadInitialPaper() {
     new URLSearchParams(location.search).get('paper') || localStorage.getItem(LS_LAST_PAPER) || '';
   if (wanted && (await loadPaperById(wanted))) return true;
   const restored = restorePaper();
-  if (restored) schedulePaperSave(0);
+  // 只有确认这篇论文在服务端有 id（来自缓存）才写回；
+  // 没有 id 时自动保存会新建一条「无 PDF」的重复论文。
+  if (restored && state.paperId) schedulePaperSave(0);
   return restored;
 }
 
@@ -1001,7 +1005,8 @@ function updatePdfZoomLabel() {
 function persistPaper() {
   try {
     if (state.paper.text.length > 800000) return;
-    localStorage.setItem(LS_PAPER, JSON.stringify(state.paper));
+    // 带上 paperId：本地缓存恢复时才能写回原记录，不会凭空新建一条「无 PDF」论文
+    localStorage.setItem(LS_PAPER, JSON.stringify({ ...state.paper, id: state.paperId || '' }));
   } catch {
     /* 配额满了就算了 */
   }
@@ -1014,6 +1019,8 @@ function restorePaper() {
     const paper = JSON.parse(raw);
     if (!paper?.text) return false;
     setPaper(paper);
+    // 恢复缓存里记下的 id，避免后续保存时创建新记录
+    if (paper.id) state.paperId = paper.id;
     return true;
   } catch {
     return false;
@@ -2815,6 +2822,8 @@ window.paperlens = {
   loadPaperById,
   refreshLibrary,
   getPaperOutlineProvider,
+  // 共享历史列表在精读页展示精读自己的选中论文（不改变翻译页的选中态）
+  getPaperId: () => state.paperId,
 };
 
 main();

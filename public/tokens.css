@@ -1,0 +1,81 @@
+/* ==========================================================================
+   Design Tokens —— 全应用唯一的令牌来源
+   分层：base（布局/字体）→ palette（颜色核心色，见 theme.css）→ skin（材质，见 appearance.css）
+   组件样式只消费令牌；任何共享状态只在根级写入（见 appearance.js 的 setRootState）。
+   ========================================================================== */
+
+:root {
+  /* 布局：只在根级定义，组件只读 */
+  --topbar-h: 58px;
+  --shell-top: var(--topbar-h);
+  --side-w: 248px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --app-font: 14px;
+  --app-radius: 12px;
+  --glass-blur: 18px;
+
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (max-width: 1180px) {
+  :root {
+    --side-w: 216px;
+  }
+}
+
+/* 覆盖层统一令牌：遮罩与承载面，所有覆盖层共用 */
+html:root {
+  --overlay-scrim: rgba(6, 9, 14, 0.54);
+  --overlay-surface: var(--app-panel);
+  --overlay-block: var(--app-bg);
+  --overlay-radius: calc(var(--app-radius) + 8px);
+  --overlay-shadow: var(--app-shadow);
+
+  /* 派生色：全部由 palette 核心色计算，保证 UI 各元素与主题色关联 */
+  --app-bg-soft: color-mix(in srgb, var(--app-bg) 88%, var(--app-panel));
+  --app-panel-3: color-mix(in srgb, var(--app-panel-2) 86%, var(--app-bg));
+  --app-line-soft: color-mix(in srgb, var(--app-line) 58%, var(--app-bg));
+  --app-text-dim: color-mix(in srgb, var(--app-text) 76%, var(--app-bg));
+  --app-accent-soft: color-mix(in srgb, var(--app-accent) 11%, transparent);
+  --app-mark: color-mix(in srgb, var(--app-accent) 20%, transparent);
+  --app-paper-bg: color-mix(in srgb, var(--app-bg) 90%, var(--app-accent) 10%);
+  --app-graph-bg: color-mix(in srgb, var(--app-bg) 95%, var(--app-accent) 5%);
+  --app-node-bg: var(--app-panel);
+  --app-node-border: color-mix(in srgb, var(--app-line) 85%, var(--app-accent) 15%);
+  --app-node-text: var(--app-text);
+  --app-border: var(--app-line);
+  --app-border-soft: var(--app-line-soft);
+  --app-faint: var(--app-muted);
+  --app-edge-prereq: var(--app-accent);
+  --app-edge-extends: var(--app-accent-2);
+  --app-edge-related: var(--app-muted);
+  --app-edge-flow: var(--app-ok);
+  --app-shadow: 0 1px 2px color-mix(in srgb, var(--app-text) 8%, transparent),
+    0 8px 28px color-mix(in srgb, var(--app-text) 10%, transparent);
+
+  /* 全局颜色变量别名：旧样式无需改动即可跟随主题 */
+  --bg: var(--app-bg);
+  --bg-soft: var(--app-bg-soft);
+  --panel: var(--app-panel);
+  --panel-2: var(--app-panel-2);
+  --panel-3: var(--app-panel-3);
+  --line: var(--app-line);
+  --line-soft: var(--app-line-soft);
+  --text: var(--app-text);
+  --text-dim: var(--app-text-dim);
+  --muted: var(--app-muted);
+  --accent: var(--app-accent);
+  --accent-2: var(--app-accent-2);
+  --accent-soft: var(--app-accent-soft);
+  --mark: var(--app-mark);
+  --paper-bg: var(--app-paper-bg);
+  --ok: var(--app-ok);
+  --warn: var(--app-warn);
+  --danger: var(--app-danger);
+  --shadow: var(--app-shadow);
+  color-scheme: light;
+}

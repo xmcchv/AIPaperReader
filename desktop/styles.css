@@ -19,14 +19,12 @@
 html,
 body {
   height: 100%;
+  /* 透出 Electron 窗口的原生 Mica 材质；不支持的系统回退 backgroundColor */
+  background: transparent;
 }
 
 body {
   margin: 0;
-  background:
-    radial-gradient(720px 320px at 12% -10%, rgba(77, 163, 255, 0.16), transparent 60%),
-    radial-gradient(620px 300px at 100% 0%, rgba(124, 92, 255, 0.12), transparent 60%),
-    var(--bg);
   color: var(--text);
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
   display: flex;

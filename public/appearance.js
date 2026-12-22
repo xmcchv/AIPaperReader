@@ -4,10 +4,11 @@
  * 三个视图的右上角齿轮都打开同一个 #unified-settings 弹窗：
  *   1. 翻译设置（原翻译页设置表单）
  *   2. 精读 AI 配置（原精读模型配置 + 折叠的知识图谱模型配置）
- *   3. 主题（默认、Windows 毛玻璃、iOS 液态玻璃及外观微调）
+ *   3. 主题（默认、Windows Fluent Mica/Acrylic、iOS 液态玻璃及外观微调）
  *
  * 主题的「默认配置」不写入任何 --accent/--bg 覆盖，完全沿用 theme.css；
  * 毛玻璃 / 液态玻璃通过 html[data-skin] 叠加，不改变 data-theme。
+ * glass 皮肤遵循 Fluent Design：主窗口用轻量 Mica，Acrylic 仅用于临时浮层。
  */
 
 const THEME_KEY = 'paperlens.theme';
@@ -23,6 +24,18 @@ const SKIN_LABELS = {
   liquid: 'iOS 液态玻璃',
 };
 
+/** 预制配色主题：只给色卡预览用，实际色板由 theme.css 的 html[data-palette] 驱动 */
+const PALETTES = [
+  { id: 'classic', name: '经典', light: { bg: '#f4f2ed', panel: '#ffffff', accent: '#4f46e5' }, dark: { bg: '#141518', panel: '#1b1d21', accent: '#8b85ff' } },
+  { id: 'ocean', name: '深海蓝', light: { bg: '#eef5fa', panel: '#ffffff', accent: '#0077c8' }, dark: { bg: '#0b1622', panel: '#102033', accent: '#4db8ff' } },
+  { id: 'forest', name: '苔原绿', light: { bg: '#f1f5ef', panel: '#ffffff', accent: '#2f855a' }, dark: { bg: '#0e1713', panel: '#15221b', accent: '#63d29a' } },
+  { id: 'amber', name: '琥珀暖阳', light: { bg: '#faf5ec', panel: '#ffffff', accent: '#c96a12' }, dark: { bg: '#1a140e', panel: '#241c14', accent: '#f0a44a' } },
+  { id: 'rose', name: '玫瑰石英', light: { bg: '#faf1f4', panel: '#ffffff', accent: '#c93b78' }, dark: { bg: '#1b1017', panel: '#261621', accent: '#ff7eb3' } },
+  { id: 'slate', name: '石墨灰', light: { bg: '#f2f4f7', panel: '#ffffff', accent: '#475569' }, dark: { bg: '#101318', panel: '#171b22', accent: '#94a3b8' } },
+];
+const PALETTE_IDS = PALETTES.map((item) => item.id);
+const PALETTE_LABELS = Object.fromEntries(PALETTES.map((item) => [item.id, item.name]));
+
 const DEFAULT_COLORS = {
   dark: { accent: '#8b85ff', bg: '#141518' },
   light: { accent: '#4f46e5', bg: '#f4f2ed' },
@@ -31,6 +44,7 @@ const DEFAULT_COLORS = {
 const DEFAULTS = {
   mode: 'dark',
   skin: 'default',
+  palette: 'classic',
   font: 14,
   radius: 12,
   blur: 18,
@@ -76,6 +90,15 @@ function isHex(value) {
   return /^#[0-9a-f]{6}$/i.test(String(value || ''));
 }
 
+/** 把计算后的 rgb(...) 颜色转成取色器需要的 #rrggbb */
+function cssColorToHex(value) {
+  const text = String(value || '').trim();
+  if (isHex(text)) return text;
+  const match = text.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+  if (!match) return '#000000';
+  return `#${match.slice(1, 4).map((part) => Math.round(Number(part)).toString(16).padStart(2, '0')).join('')}`;
+}
+
 function clamp(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
@@ -95,6 +118,7 @@ function normalize(raw) {
   return {
     mode: source.mode === 'light' || source.mode === 'dark' ? source.mode : legacyMode(),
     skin: SKINS.includes(source.skin) ? source.skin : DEFAULTS.skin,
+    palette: PALETTE_IDS.includes(source.palette) ? source.palette : DEFAULTS.palette,
     font: clamp(source.font ?? DEFAULTS.font, 12, 20),
     radius: clamp(source.radius ?? DEFAULTS.radius, 4, 20),
     blur: clamp(source.blur ?? DEFAULTS.blur, 8, 36),
@@ -131,15 +155,18 @@ function emitChange() {
 }
 
 export function getAppearance() {
+  const cs = document.documentElement ? getComputedStyle(document.documentElement) : null;
   return {
     mode: prefs.mode,
     skin: prefs.skin,
+    palette: prefs.palette,
     font: prefs.font,
     radius: prefs.radius,
     blur: prefs.blur,
-    accent: prefs.colors[prefs.mode].accent || DEFAULT_COLORS[prefs.mode].accent,
-    bg: prefs.colors[prefs.mode].bg || DEFAULT_COLORS[prefs.mode].bg,
-    isDefault: prefs.skin === 'default' && !prefs.colors.dark.accent && !prefs.colors.dark.bg && !prefs.colors.light.accent && !prefs.colors.light.bg,
+    accent: prefs.colors[prefs.mode].accent || (cs && cssColorToHex(cs.getPropertyValue('--app-accent'))) || DEFAULT_COLORS[prefs.mode].accent,
+    bg: prefs.colors[prefs.mode].bg || (cs && cssColorToHex(cs.getPropertyValue('--app-bg'))) || DEFAULT_COLORS[prefs.mode].bg,
+    isDefault: prefs.skin === 'default' && prefs.palette === DEFAULTS.palette
+      && !prefs.colors.dark.accent && !prefs.colors.dark.bg && !prefs.colors.light.accent && !prefs.colors.light.bg,
   };
 }
 
@@ -149,28 +176,93 @@ export function onAppearanceChange(fn) {
   return () => listeners.delete(fn);
 }
 
+/** 计算当前背景的相对亮度，供 Liquid Glass 调节玻璃色调与小字形深浅 */
+function syncLiquidLuminance(root) {
+  const raw = getComputedStyle(root).getPropertyValue('--bg').trim();
+  const match = raw.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+  let luma = 0.12;
+  if (match) {
+    const channels = match.slice(1, 4).map((value) => {
+      const channel = Number(value) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    luma = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  } else if (/^#[0-9a-f]{6}$/i.test(raw)) {
+    const channels = [1, 3, 5].map((offset) => {
+      const channel = parseInt(raw.slice(offset, offset + 2), 16) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    luma = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  }
+  root.style.setProperty('--lg-luma', luma.toFixed(3));
+}
+
+/** 统一写入根级 UI 状态：组件只读 data-*，不在组件内重定义布局 token */
+function setRootState(name, value) {
+  const root = document.documentElement;
+  if (value === null || value === undefined || value === '') root.removeAttribute(name);
+  else root.setAttribute(name, String(value));
+}
+
+/** 向下滚动收缩标签栏让位内容，向上滚动流畅展开（仅 Liquid Glass 生效） */
+function initLiquidScroll() {
+  let lastTop = 0;
+  let lastTarget = null;
+  let queued = false;
+  document.addEventListener(
+    'scroll',
+    (ev) => {
+      if (document.documentElement.dataset.skin !== 'liquid') return;
+      const target = ev.target;
+      const top = target instanceof Element ? target.scrollTop : window.scrollY;
+      if (!Number.isFinite(top)) return;
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (target !== lastTarget) {
+          lastTarget = target;
+          lastTop = Math.max(0, top);
+          if (top > 24) setRootState('data-bar', 'compact');
+          return;
+        }
+        const delta = top - lastTop;
+        if (Math.abs(delta) < 3) return;
+        if (delta > 0 && top > 24) setRootState('data-bar', 'compact');
+        else if (delta < 0) setRootState('data-bar', null);
+        lastTop = Math.max(0, top);
+      });
+    },
+    { passive: true, capture: true },
+  );
+}
+
 function applyAppearance({ persistChanges = true, emit = true } = {}) {
   const root = document.documentElement;
   root.dataset.theme = prefs.mode;
   root.dataset.skin = prefs.skin;
+  root.dataset.palette = prefs.palette;
+  // 非液态皮肤不保留收缩状态，避免布局 token 残留在其它皮肤下生效
+  if (prefs.skin !== 'liquid') setRootState('data-bar', null);
   root.style.setProperty('--app-font', `${prefs.font}px`);
   root.style.setProperty('--app-radius', `${prefs.radius}px`);
   root.style.setProperty('--glass-blur', `${prefs.blur}px`);
 
-  for (const name of ['--accent', '--accent-soft', '--accent-2', '--bg', '--bg-soft']) {
+  // 只覆盖核心色；其他 UI 颜色由 theme.css 的派生变量自动联动
+  for (const name of ['--app-accent', '--app-accent-2', '--app-accent-soft', '--app-bg',
+    '--accent', '--accent-soft', '--accent-2', '--bg', '--bg-soft']) {
     root.style.removeProperty(name);
   }
   const color = prefs.colors[prefs.mode];
   if (color.accent) {
-    root.style.setProperty('--accent', color.accent);
-    root.style.setProperty('--accent-soft', `color-mix(in srgb, ${color.accent} 14%, transparent)`);
-    root.style.setProperty('--accent-2', `color-mix(in srgb, ${color.accent} 78%, white)`);
+    root.style.setProperty('--app-accent', color.accent);
+    root.style.setProperty('--app-accent-2', `color-mix(in srgb, ${color.accent} 78%, white)`);
   }
   if (color.bg) {
-    root.style.setProperty('--bg', color.bg);
-    root.style.setProperty('--bg-soft', `color-mix(in srgb, ${color.bg} 92%, var(--text))`);
+    root.style.setProperty('--app-bg', color.bg);
   }
 
+  syncLiquidLuminance(root);
   if (persistChanges) persist();
   syncThemePanels();
   if (emit) emitChange();
@@ -180,6 +272,7 @@ export function setAppearance(patch = {}, options = {}) {
   if (!patch || typeof patch !== 'object') return getAppearance();
   if (patch.mode === 'light' || patch.mode === 'dark') prefs.mode = patch.mode;
   if (SKINS.includes(patch.skin)) prefs.skin = patch.skin;
+  if (PALETTE_IDS.includes(patch.palette)) prefs.palette = patch.palette;
   if (patch.font !== undefined) prefs.font = clamp(patch.font, 12, 20);
   if (patch.radius !== undefined) prefs.radius = clamp(patch.radius, 4, 20);
   if (patch.blur !== undefined) prefs.blur = clamp(patch.blur, 8, 36);
@@ -227,9 +320,21 @@ export function registerSettingsTab(tab, handlers = {}) {
 function themePanelHtml() {
   return `
     <div class="theme-panel-note">
-      <strong>默认配置</strong>就是当前正在使用的配色与字号；毛玻璃模拟 Windows 11 Acrylic 亚克力半透明质感，液态玻璃模拟 iOS 26 Liquid Glass 的高光折射观感。
+      <strong>默认配置</strong>就是当前正在使用的配色与字号；Windows 毛玻璃采用 Fluent Design 分层：主窗口为轻量 Mica（与壁纸融合），Acrylic 亚克力仅用于设置弹窗等临时浮层；液态玻璃仿 iOS 26 Liquid Glass，仅作用于顶栏、标签栏与按钮等控制层。
     </div>
 
+    <div class="palette-section">
+      <div class="palette-heading">配色主题 <small>同步作用于按钮、边框、纸面与图谱</small></div>
+      <div class="palette-grid" role="group" aria-label="配色主题">
+        ${PALETTES.map((item) => `
+        <button type="button" class="palette-chip" data-palette="${item.id}" aria-pressed="false">
+          <span class="palette-swatch" style="--sw-bg:${item.light.bg};--sw-panel:${item.light.panel};--sw-accent:${item.light.accent}"><i></i></span>
+          <span>${item.name}</span>
+        </button>`).join('')}
+      </div>
+    </div>
+
+    <div class="theme-skin-grid-heading">材质样式</div>
     <div class="theme-skin-grid" role="group" aria-label="主题样式">
       <button type="button" class="theme-skin active" data-skin="default" aria-pressed="true">
         <span class="theme-skin-preview skin-default"><i></i><i></i><i></i></span>
@@ -237,11 +342,11 @@ function themePanelHtml() {
       </button>
       <button type="button" class="theme-skin" data-skin="glass" aria-pressed="false">
         <span class="theme-skin-preview skin-glass"><i></i><i></i><i></i></span>
-        <strong>Windows 毛玻璃</strong><small>Acrylic 亚克力 · 实验</small>
+        <strong>Windows 毛玻璃</strong><small>Mica 主背景 + Acrylic 浮层</small>
       </button>
       <button type="button" class="theme-skin" data-skin="liquid" aria-pressed="false">
         <span class="theme-skin-preview skin-liquid"><i></i><i></i><i></i></span>
-        <strong>iOS 液态玻璃</strong><small>Liquid Glass 高光 · 实验</small>
+        <strong>iOS 液态玻璃</strong><small>折射色散 · 控制层专用</small>
       </button>
     </div>
 
@@ -285,8 +390,16 @@ function createThemePanel() {
   panel.innerHTML = themePanelHtml();
 
   panel.addEventListener('click', (ev) => {
-    const skinBtn = ev.target.closest('[data-skin]');
-    if (skinBtn) {
+    // 限定 button，避免向上匹配到 <html data-palette / data-skin>
+    const paletteBtn = ev.target.closest('button[data-palette]');
+    if (paletteBtn && panel.contains(paletteBtn)) {
+      // 选择预制配色时清掉当前模式的自定义覆盖，让整套色板生效
+      prefs.colors[prefs.mode] = { accent: '', bg: '' };
+      setAppearance({ palette: paletteBtn.dataset.palette });
+      return;
+    }
+    const skinBtn = ev.target.closest('button[data-skin]');
+    if (skinBtn && panel.contains(skinBtn)) {
       setAppearance({ skin: skinBtn.dataset.skin });
       return;
     }
@@ -309,18 +422,25 @@ function createThemePanel() {
 }
 
 function syncThemePanels() {
-  const modeColors = DEFAULT_COLORS[prefs.mode];
+  const cs = document.documentElement ? getComputedStyle(document.documentElement) : null;
+  const effectiveAccent = cssColorToHex(cs?.getPropertyValue('--app-accent')) || DEFAULT_COLORS[prefs.mode].accent;
+  const effectiveBg = cssColorToHex(cs?.getPropertyValue('--app-bg')) || DEFAULT_COLORS[prefs.mode].bg;
   const current = prefs.colors[prefs.mode];
   document.querySelectorAll('[data-theme-panel]').forEach((panel) => {
+    panel.querySelectorAll('[data-palette]').forEach((btn) => {
+      const active = btn.dataset.palette === prefs.palette;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
     panel.querySelectorAll('[data-skin]').forEach((btn) => {
       const active = btn.dataset.skin === prefs.skin;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     const accent = panel.querySelector('[data-appearance-color="accent"]');
-    if (accent) accent.value = current.accent || modeColors.accent;
+    if (accent) accent.value = current.accent || effectiveAccent;
     const bg = panel.querySelector('[data-appearance-color="bg"]');
-    if (bg) bg.value = current.bg || modeColors.bg;
+    if (bg) bg.value = current.bg || effectiveBg;
     panel.querySelectorAll('[data-appearance-range]').forEach((input) => {
       input.value = String(prefs[input.dataset.appearanceRange]);
     });
@@ -338,7 +458,7 @@ function syncThemePanels() {
     const summary = panel.querySelector('[data-appearance-summary]');
     if (summary) {
       const modeText = prefs.mode === 'dark' ? '深色' : '浅色';
-      summary.textContent = `${SKIN_LABELS[prefs.skin]} · ${modeText} · ${prefs.font}px`;
+      summary.textContent = `${PALETTE_LABELS[prefs.palette]} · ${SKIN_LABELS[prefs.skin]} · ${modeText} · ${prefs.font}px`;
     }
   });
 }
@@ -495,6 +615,7 @@ export function initAppearance() {
   if (initialized) return getAppearance();
   initialized = true;
   applyAppearance({ persistChanges: false, emit: false });
+  initLiquidScroll();
   setupUnifiedSettings();
   syncThemePanels();
   emitChange();

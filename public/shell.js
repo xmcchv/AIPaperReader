@@ -56,6 +56,8 @@ function setView(view, { updateUrl = true } = {}) {
   if (next === 'kg') setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
   // 目录是跨视图共享的：切视图后刷新为当前视图的章节数据
   if (typeof refreshOutline === 'function') refreshOutline();
+  // 历史列表内容共享、选中态按视图独立：切视图后重绘高亮
+  window.dispatchEvent(new Event('paperlens:viewchange'));
 }
 
 /* --------------------------- 侧栏面板 Tab --------------------------- */

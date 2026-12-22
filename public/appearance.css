@@ -4,11 +4,7 @@
    data-skin=liquid 为 iOS 26 Liquid Glass 液态玻璃。
    ========================================================================== */
 
-:root {
-  --app-font: 14px;
-  --app-radius: 12px;
-  --glass-blur: 18px;
-}
+/* --app-font / --app-radius / --glass-blur 由 tokens.css 统一提供 */
 
 body {
   font-size: var(--app-font);
@@ -369,6 +365,117 @@ dialog.unified-settings[open] {
   color: var(--accent);
 }
 
+/* ------------------------------ 配色主题色卡 ------------------------------ */
+
+.palette-section {
+  margin-bottom: 14px;
+}
+
+.palette-heading,
+.theme-skin-grid-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.palette-heading small {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .palette-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.palette-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.palette-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  transform: translateY(-1px);
+}
+
+.palette-chip.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.palette-chip > span:last-child {
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.palette-swatch {
+  position: relative;
+  display: block;
+  height: 28px;
+  border-radius: 5px;
+  background: var(--sw-bg);
+  border: 1px solid color-mix(in srgb, var(--sw-accent) 22%, transparent);
+  overflow: hidden;
+}
+
+.palette-swatch i {
+  position: absolute;
+  inset: 5px 6px 5px 16px;
+  border-radius: 3px;
+  background: var(--sw-panel);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+}
+
+.palette-swatch::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 5px;
+  border-radius: 3px;
+  background: var(--sw-accent);
+}
+
+.palette-swatch::after {
+  content: '';
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sw-accent);
+}
+
+.theme-skin-grid-heading {
+  margin-bottom: 8px;
+}
+
 .theme-skin-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -437,33 +544,48 @@ dialog.unified-settings[open] {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
-/* Windows 11 Acrylic：低饱和亚克力 + 细噪声 */
+/* Windows 11 Fluent：Mica 主表面 + 单个 Acrylic 浮层 */
 .skin-glass {
-  background-color: #3a4656;
-  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.02) 48%, rgba(10, 14, 22, 0.26)),
-    radial-gradient(circle at 82% 28%, rgba(130, 190, 255, 0.42), transparent 48%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background-color: #1b2029;
+  background-image: radial-gradient(circle at 82% 18%, rgba(84, 118, 156, 0.34), transparent 56%),
+    linear-gradient(135deg, #2a3544, #171c25);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .skin-glass i {
-  background: rgba(242, 246, 252, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #2b323e;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.skin-glass i:nth-child(2) {
+  background-color: rgba(30, 36, 45, 0.80);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.08'/%3E%3C/svg%3E");
+  backdrop-filter: blur(6px) saturate(140%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 10px rgba(0, 0, 0, 0.32);
 }
 
 /* iOS 26 Liquid Glass：高饱和环境光 + 高光透镜 */
+/* iOS 26 Liquid Glass：内容底上悬浮的单个液态玻璃控件 + 色散边缘 */
 .skin-liquid {
-  background: radial-gradient(circle at 18% 20%, #ff8ad8, transparent 48%),
-    radial-gradient(circle at 82% 78%, #59e6f5, transparent 50%),
-    linear-gradient(135deg, #6d5cff, #ff7cc8 55%, #52d8ff);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 3px 10px rgba(100, 90, 255, 0.28);
+  background: radial-gradient(circle at 18% 20%, rgba(255, 138, 216, 0.55), transparent 46%),
+    radial-gradient(circle at 82% 78%, rgba(89, 230, 245, 0.48), transparent 48%),
+    linear-gradient(135deg, #3b2c6e, #1a2038 55%, #0e3a4c);
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .skin-liquid i {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.24) 46%, rgba(255, 255, 255, 0.08));
-  border: 1px solid rgba(255, 255, 255, 0.52);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 8px rgba(30, 20, 90, 0.2);
+  background: #2a3142;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.skin-liquid i:nth-child(2) {
+  background: rgba(225, 238, 255, 0.26);
+  backdrop-filter: url(#lg-refract) blur(3px) saturate(145%);
+  -webkit-backdrop-filter: blur(3px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62), 0 4px 12px rgba(8, 12, 30, 0.24);
 }
 
 .theme-field-grid {
@@ -546,134 +668,210 @@ dialog.unified-settings[open] {
 }
 
 /* ==========================================================================
-   Windows 11 毛玻璃（Acrylic 亚克力）
-   低饱和、中性偏冷的亚克力层 + 轻微颗粒噪声 + 柔和高光边缘
+   Windows 11 Fluent Design：Mica 主表面 + Acrylic 临时浮层
+   - Mica：低开销、低饱和、与壁纸融合，用于主窗口与常驻导航/内容区
+   - Acrylic：半透明 + 背景模糊 + 细噪点 + 色调（tint），仅用于弹窗等临时浮层
+   - 层级隔离：任一时刻最多一块 Acrylic，不与另一块层叠或边对边拼接，
+     也不铺满应用主界面；正文与强调内容均满足最低对比度要求
    ========================================================================== */
 
 html[data-skin='glass'] {
-  --win-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
+  --acrylic-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.055'/%3E%3C/svg%3E");
+  --acrylic-blur: calc(var(--glass-blur) * 1.6);
+  --glass-line: rgba(255, 255, 255, 0.09);
+  --glass-glint: rgba(255, 255, 255, 0.16);
 }
 
 html[data-skin='glass'][data-theme='dark'] {
-  --glass-line: rgba(255, 255, 255, 0.11);
-  --glass-glint: rgba(255, 255, 255, 0.15);
-  --glass-orb-a: rgba(84, 142, 206, 0.42);
-  --glass-orb-b: rgba(106, 124, 176, 0.36);
-  --panel: color-mix(in srgb, var(--bg) 64%, transparent);
-  --panel-2: color-mix(in srgb, var(--bg) 52%, transparent);
-  --bg-soft: color-mix(in srgb, var(--bg) 76%, transparent);
-  --line: var(--glass-line);
-  --line-soft: rgba(255, 255, 255, 0.06);
+  /* Mica / Acrylic 色调由当前配色主题派生，切换配色时同步联动 */
+  --mica-base: color-mix(in srgb, var(--app-bg) 88%, #4a627e);
+  --mica-surface: color-mix(in srgb, var(--app-panel) 90%, var(--app-accent) 10%);
+  --mica-surface-2: color-mix(in srgb, var(--app-panel-2) 90%, var(--app-accent) 10%);
+  --mica-orb-a: color-mix(in srgb, var(--app-accent) 24%, transparent);
+  --mica-orb-b: color-mix(in srgb, var(--app-accent-2) 20%, transparent);
+  /* Acrylic 色调层：80% 不透明度保证正文在最亮背景上仍 ≥ 4.5:1 */
+  --acrylic-tint: color-mix(in srgb, color-mix(in srgb, var(--app-bg) 88%, #263446) 80%, transparent);
+  --acrylic-sheen: rgba(255, 255, 255, 0.05);
+  --acrylic-border: rgba(255, 255, 255, 0.13);
+  --acrylic-muted: color-mix(in srgb, var(--app-text) 80%, var(--app-bg));
+  --acrylic-emphasis-bg: color-mix(in srgb, var(--app-accent) 16%, var(--mica-surface));
+  --panel: var(--mica-surface);
+  --panel-2: var(--mica-surface-2);
+  --bg-soft: var(--mica-base);
+  --line: color-mix(in srgb, var(--app-line) 82%, var(--app-accent) 18%);
+  --line-soft: var(--app-line-soft);
 }
 
 html[data-skin='glass'][data-theme='light'] {
-  --glass-line: rgba(60, 78, 104, 0.15);
-  --glass-glint: rgba(255, 255, 255, 0.72);
-  --glass-orb-a: rgba(150, 185, 224, 0.36);
-  --glass-orb-b: rgba(196, 208, 224, 0.32);
-  --panel: color-mix(in srgb, var(--bg) 74%, transparent);
-  --panel-2: color-mix(in srgb, var(--bg) 64%, transparent);
-  --bg-soft: color-mix(in srgb, var(--bg) 82%, transparent);
-  --line: var(--glass-line);
-  --line-soft: rgba(60, 78, 104, 0.08);
+  --glass-line: rgba(60, 78, 104, 0.16);
+  --glass-glint: rgba(255, 255, 255, 0.85);
+  --mica-base: color-mix(in srgb, var(--app-bg) 92%, #d6e3f5);
+  --mica-surface: var(--app-panel);
+  --mica-surface-2: var(--app-panel-2);
+  --mica-orb-a: color-mix(in srgb, var(--app-accent) 20%, transparent);
+  --mica-orb-b: color-mix(in srgb, var(--app-accent-2) 18%, transparent);
+  --acrylic-tint: color-mix(in srgb, color-mix(in srgb, var(--app-panel) 88%, #e6eefb) 86%, transparent);
+  --acrylic-sheen: rgba(255, 255, 255, 0.52);
+  --acrylic-border: rgba(60, 78, 104, 0.16);
+  --acrylic-muted: color-mix(in srgb, var(--app-text) 72%, var(--app-panel));
+  --acrylic-emphasis-bg: color-mix(in srgb, var(--app-accent) 14%, var(--app-panel));
+  --panel: var(--mica-surface);
+  --panel-2: var(--mica-surface-2);
+  --bg-soft: var(--mica-base);
+  --line: color-mix(in srgb, var(--app-line) 82%, var(--app-accent) 18%);
+  --line-soft: var(--app-line-soft);
 }
 
+/* Mica 窗口背景：固定低饱和渐变，零 backdrop-filter 开销 */
 html[data-skin='glass'] body {
-  background-color: var(--bg);
-  background-image: var(--win-noise),
-    radial-gradient(ellipse 70% 60% at 12% 8%, var(--glass-orb-a), transparent 62%),
-    radial-gradient(ellipse 65% 55% at 90% 92%, var(--glass-orb-b), transparent 64%),
-    linear-gradient(135deg, color-mix(in srgb, var(--bg) 82%, #2f5577), var(--bg) 46%, color-mix(in srgb, var(--bg) 84%, #274b63));
-  background-size: 160px 160px, cover, cover, cover;
+  background-color: var(--mica-base);
+  background-image:
+    radial-gradient(ellipse 75% 60% at 10% 0%, var(--mica-orb-a), transparent 66%),
+    radial-gradient(ellipse 70% 55% at 92% 100%, var(--mica-orb-b), transparent 66%);
   background-attachment: fixed;
-}
-
-html[data-skin='glass'][data-theme='light'] body {
-  background-image: var(--win-noise),
-    radial-gradient(ellipse 70% 60% at 12% 8%, var(--glass-orb-a), transparent 62%),
-    radial-gradient(ellipse 65% 55% at 90% 92%, var(--glass-orb-b), transparent 64%),
-    linear-gradient(135deg, color-mix(in srgb, var(--bg) 84%, #d6e7fb), var(--bg) 46%, color-mix(in srgb, var(--bg) 86%, #e4e0f8));
 }
 
 html[data-skin='glass'] :is(#view-translate, #view-paper, #view-kg, .app-main) {
   background: transparent;
 }
 
-html[data-skin='glass'] :is(#sidebar, .app-topbar, .dialog, .modal-card, .pane-head, .side-head,
+/* 常驻主界面保持不透明 Mica，不用 Acrylic 铺满 */
+html[data-skin='glass'] :is(#sidebar, .app-topbar, .pane-head, .side-head,
   .kg-view .rail, .kg-view .stage-toolbar, .kg-view .detail, .kg-view .graph-switch) {
-  background-color: var(--panel);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02) 42%, transparent),
-    linear-gradient(135deg, rgba(110, 160, 220, 0.08), transparent 55%);
-  backdrop-filter: blur(calc(var(--glass-blur) * 1.45)) saturate(128%) contrast(1.02);
-  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.45)) saturate(128%) contrast(1.02);
-  border-color: var(--glass-line);
-  box-shadow: inset 0 1px 0 var(--glass-glint), 0 1px 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.24);
+  background-color: var(--mica-surface);
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--line);
+  box-shadow: none;
 }
 
 html[data-skin='glass'] :is(.btn:not(.primary):not(.ghost), .field input, .field select, .field textarea, .theme-skin) {
-  background-color: color-mix(in srgb, var(--bg) 62%, transparent);
-  border-color: var(--glass-line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background-color: var(--panel-2);
+  border-color: var(--line);
+  box-shadow: none;
 }
 
-html[data-skin='glass'] .dialog::backdrop {
-  background: rgba(7, 10, 16, 0.42);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+/* 唯一 Acrylic 表面：临时浮层（统一设置 / 对话框 / 弹出菜单） */
+html[data-skin='glass'] :is(dialog.unified-settings, .dialog, .modal-card) {
+  background-color: var(--acrylic-tint);
+  background-image: var(--acrylic-noise),
+    linear-gradient(180deg, var(--acrylic-sheen), transparent 42%);
+  background-size: 160px 160px, auto;
+  backdrop-filter: blur(var(--acrylic-blur)) saturate(140%) contrast(1.04);
+  -webkit-backdrop-filter: blur(var(--acrylic-blur)) saturate(140%) contrast(1.04);
+  border: 1px solid var(--acrylic-border);
+  box-shadow: inset 0 1px 0 var(--glass-glint), 0 24px 64px rgba(0, 0, 0, 0.34),
+    0 2px 8px rgba(0, 0, 0, 0.16);
+  color: var(--text);
+}
+
+/* 浮层上提高次要文本对比度，正文使用不透明 Mica 派生值，避免受底图影响 */
+html[data-skin='glass'] :is(dialog.unified-settings, .dialog, .modal-card) {
+  --muted: var(--acrylic-muted);
+  --line: var(--acrylic-border);
+  --line-soft: var(--acrylic-border);
+}
+
+/* 浮层内部不再叠加半透明块，保持单一 Acrylic 表面 */
+html[data-skin='glass'] .modal-foot {
+  background: transparent;
+}
+
+html[data-skin='glass'] .theme-panel-note {
+  background-color: var(--acrylic-emphasis-bg);
+}
+
+/* 不在 Acrylic 上直接放强调色文本或链接；强调使用不透明小块背景承载 */
+html[data-skin='glass'] :is(dialog.unified-settings, .dialog, .modal-card)
+  :is(a, .theme-panel-note strong, .theme-range b, .app-settings-tab.active) {
+  color: var(--text);
+  background-color: var(--acrylic-emphasis-bg);
+  border-radius: 5px;
+  padding: 1px 6px;
+  text-decoration: none;
+}
+
+html[data-skin='glass'] dialog.unified-settings .app-settings-tab {
+  padding: 9px 14px 11px;
+}
+
+html[data-skin='glass'] dialog.unified-settings .app-settings-tab.active::after {
+  bottom: 0;
+  left: 8px;
+  right: 8px;
+  width: auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* 遮罩只做暗化，不再叠加第二层模糊，避免 Acrylic 层叠 */
+html[data-skin='glass'] :is(.dialog, dialog.unified-settings, .modal)::backdrop {
+  background: var(--overlay-scrim);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* ==========================================================================
-   iOS 26 液态玻璃（Liquid Glass）
-   高饱和环境光背景 + 强模糊折射 + 顶部镜面高光 + 亮边，控件呈半透明玻璃胶囊
+   iOS 26 Liquid Glass（仅常规变体）
+   材质：通透半透明 + SVG feDisplacementMap 折射（含极轻微色散）+ 顶部细镜面高光
+   层级：导航层/控制层专用（顶栏、标签栏、主要按钮），不进入内容层或大面积背景
+   隔离：玻璃容器内的子控件自动关闭玻璃，不叠放多个玻璃元素
+   自适应：--lg-luma 随背景亮度更新，小字形反向调深/调浅，大元素保持中性色
+   注：透明变体未启用——仅当「覆盖富媒体 + 有调暗层 + 内容明亮」同时满足时才可使用，
+       本项目没有同时满足三条件的控件，因此不与常规变体混用。
    ========================================================================== */
 
+html[data-skin='liquid'] {
+  --lg-luma: 0.12;
+  --lg-blur: calc(var(--glass-blur) * 0.55);
+  --lg-fill: color-mix(in srgb, rgba(255, 255, 255, 0.40) calc(var(--lg-luma) * 100%), rgba(20, 25, 38, 0.34));
+  --lg-control-fill: color-mix(in srgb, rgba(255, 255, 255, 0.48) calc(var(--lg-luma) * 100%), rgba(32, 39, 56, 0.40));
+  --lg-small-ink: color-mix(in srgb, #0d131e calc(var(--lg-luma) * 100%), #f6f9ff);
+  --lg-edge: color-mix(in srgb, rgba(255, 255, 255, 0.58) calc(var(--lg-luma) * 100%), rgba(255, 255, 255, 0.14));
+  --lg-specular: color-mix(in srgb, rgba(255, 255, 255, 0.68) calc(var(--lg-luma) * 100%), rgba(255, 255, 255, 0.22));
+  --lg-hover-fill: color-mix(in srgb, rgba(0, 0, 0, 0.07) calc(var(--lg-luma) * 100%), rgba(255, 255, 255, 0.10));
+  --lg-inner-glow: color-mix(in srgb, var(--app-accent) 20%, transparent);
+  --lg-reflect: color-mix(in srgb, var(--app-accent-2) 22%, transparent);
+  --lg-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
 html[data-skin='liquid'][data-theme='dark'] {
-  --glass-line: rgba(255, 255, 255, 0.38);
-  --glass-glint: rgba(255, 255, 255, 0.62);
-  --glass-orb-a: rgba(255, 92, 190, 0.48);
-  --glass-orb-b: rgba(42, 210, 255, 0.44);
-  --glass-orb-c: rgba(126, 92, 255, 0.42);
-  --liquid-surface: rgba(18, 22, 42, 0.46);
-  --liquid-control: rgba(28, 34, 60, 0.44);
-  --liquid-sheen: rgba(255, 255, 255, 0.26);
-  --liquid-control-sheen: rgba(255, 255, 255, 0.14);
-  --liquid-control-line: rgba(255, 255, 255, 0.28);
-  --liquid-backdrop: blur(calc(var(--glass-blur) * 1.2)) saturate(195%) brightness(1.03) contrast(1.05);
-  --liquid-shadow: 0 24px 56px rgba(0, 0, 0, 0.34), 0 6px 22px rgba(100, 120, 255, 0.24);
-  --panel: color-mix(in srgb, var(--bg) 54%, transparent);
-  --panel-2: color-mix(in srgb, var(--bg) 44%, transparent);
-  --bg-soft: color-mix(in srgb, var(--bg) 60%, transparent);
-  --line: var(--glass-line);
-  --line-soft: rgba(255, 255, 255, 0.16);
+  --lg-content: var(--app-panel);
+  --lg-content-2: var(--app-panel-2);
+  --lg-content-soft: var(--app-bg-soft);
+  --lg-line: var(--app-line);
+  --lg-line-soft: var(--app-line-soft);
 }
 
 html[data-skin='liquid'][data-theme='light'] {
-  --glass-line: rgba(255, 255, 255, 0.74);
-  --glass-glint: rgba(255, 255, 255, 0.94);
-  --glass-orb-a: rgba(255, 126, 202, 0.46);
-  --glass-orb-b: rgba(74, 220, 255, 0.44);
-  --glass-orb-c: rgba(154, 128, 255, 0.36);
-  --liquid-surface: rgba(255, 255, 255, 0.34);
-  --liquid-control: rgba(255, 255, 255, 0.48);
-  --liquid-sheen: rgba(255, 255, 255, 0.72);
-  --liquid-control-sheen: rgba(255, 255, 255, 0.46);
-  --liquid-control-line: rgba(255, 255, 255, 0.55);
-  --liquid-backdrop: blur(calc(var(--glass-blur) * 1.15)) saturate(190%) brightness(1.05) contrast(1.03);
-  --liquid-shadow: 0 22px 52px rgba(50, 70, 130, 0.20), 0 4px 18px rgba(120, 100, 255, 0.18);
-  --panel: color-mix(in srgb, var(--bg) 50%, transparent);
-  --panel-2: color-mix(in srgb, var(--bg) 40%, transparent);
-  --bg-soft: color-mix(in srgb, var(--bg) 64%, transparent);
-  --line: var(--glass-line);
-  --line-soft: rgba(255, 255, 255, 0.42);
+  --lg-content: var(--app-panel);
+  --lg-content-2: var(--app-panel-2);
+  --lg-content-soft: var(--app-bg-soft);
+  --lg-line: var(--app-line);
+  --lg-line-soft: var(--app-line-soft);
+}
+
+html[data-skin='liquid'] {
+  --panel: var(--lg-content);
+  --panel-2: var(--lg-content-2);
+  --bg-soft: var(--lg-content-soft);
+  --line: var(--lg-line);
+  --line-soft: var(--lg-line-soft);
+}
+
+.liquid-glass-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 html[data-skin='liquid'] body {
   background-color: var(--bg);
-  background-image: radial-gradient(circle at 14% 16%, var(--glass-orb-a), transparent 40%),
-    radial-gradient(circle at 84% 10%, var(--glass-orb-b), transparent 36%),
-    radial-gradient(circle at 52% 94%, var(--glass-orb-c), transparent 44%),
-    linear-gradient(140deg, color-mix(in srgb, var(--bg) 78%, #260c45), var(--bg) 48%, color-mix(in srgb, var(--bg) 80%, #062f42));
-  background-attachment: fixed;
+  background-image: none;
 }
 
 html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, .app-main) {
@@ -685,57 +883,229 @@ html[data-skin='liquid'] .modal-card {
   border-radius: calc(var(--app-radius) + 12px);
 }
 
-html[data-skin='liquid'] :is(#sidebar, .app-topbar, .dialog, .modal-card, .pane-head, .side-head,
-  .kg-view .rail, .kg-view .stage-toolbar, .kg-view .detail, .kg-view .graph-switch) {
-  background-color: var(--liquid-surface);
-  background-image: radial-gradient(130% 160% at 6% -18%, var(--liquid-sheen), transparent 44%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 42%, rgba(140, 190, 255, 0.08) 100%);
-  backdrop-filter: var(--liquid-backdrop);
-  -webkit-backdrop-filter: var(--liquid-backdrop);
-  border-color: var(--glass-line);
-  box-shadow: inset 0 1.5px 0 var(--glass-glint), inset 0 22px 32px -24px var(--liquid-sheen),
-    inset 1px 0 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.18), var(--liquid-shadow);
+/* 内容层：不透明、无折射、无模糊 */
+html[data-skin='liquid'] :is(#sidebar, .pane-head, .side-head, .kg-view .rail,
+  .kg-view .stage-toolbar, .kg-view .detail, .kg-view .graph-switch, .dialog, .modal-card,
+  .theme-skin, .field input, .field select, .field textarea) {
+  background-color: var(--lg-content);
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--lg-line);
+  box-shadow: none;
 }
 
-html[data-skin='liquid'] :is(#sidebar, .app-topbar) {
-  background-image: radial-gradient(90% 180% at 5% -80%, var(--liquid-sheen), transparent 55%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
+/* 常规变体玻璃层：::before 负责折射，::after 负责通透色调与顶部细镜面高光 */
+html[data-skin='liquid'] :is(.app-topbar, #sidebar .side-tabs, .btn:not(.ghost)) {
+  position: relative;
+  isolation: isolate;
+  background-color: transparent;
+  background-image: none;
+  border: 1px solid var(--lg-edge);
+  box-shadow: var(--lg-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-html[data-skin='liquid'] :is(.btn:not(.primary):not(.ghost), .field input, .field select, .field textarea, .theme-skin, .app-settings-tab.active) {
-  background-color: var(--liquid-control);
-  background-image: linear-gradient(180deg, var(--liquid-control-sheen), rgba(255, 255, 255, 0.02));
-  border-color: var(--liquid-control-line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 2px 10px rgba(30, 40, 90, 0.10);
-  backdrop-filter: blur(14px) saturate(170%);
-  -webkit-backdrop-filter: blur(14px) saturate(170%);
+html[data-skin='liquid'] :is(.app-topbar, #sidebar .side-tabs, .btn:not(.ghost))::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: blur(var(--lg-blur)) saturate(145%) brightness(1.02);
+  backdrop-filter: url(#lg-refract) blur(var(--lg-blur)) saturate(145%) brightness(1.02);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(145%) brightness(1.02);
 }
 
+html[data-skin='liquid'] :is(.app-topbar, #sidebar .side-tabs, .btn:not(.ghost))::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--lg-fill);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 38%, rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 1px 0 var(--lg-specular), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  transition: box-shadow 0.22s ease, background-color 0.22s ease;
+}
+
+html[data-skin='liquid'] :is(.btn:not(.ghost))::after {
+  background-color: var(--lg-control-fill);
+}
+
+/* 自定 tint 只用于主要操作，不对所有元素着色 */
 html[data-skin='liquid'] .btn.primary {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.06) 48%, transparent),
-    linear-gradient(135deg, var(--accent), var(--accent-2));
-  border-color: rgba(255, 255, 255, 0.40);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 6px 20px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--lg-small-ink);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--lg-edge));
 }
 
-html[data-skin='liquid'] .unified-settings .app-settings-tab.active {
-  color: var(--accent);
-  background: transparent;
+html[data-skin='liquid'] .btn.primary::after {
+  background-color: color-mix(in srgb,
+    var(--accent) calc(28% + var(--lg-luma) * 12%),
+    color-mix(in srgb, rgba(255, 255, 255, 0.62) calc(var(--lg-luma) * 100%), rgba(20, 25, 38, 0.62)));
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 46%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, rgba(255, 255, 255, 0.56) calc(var(--lg-luma) * 100%), rgba(255, 255, 255, 0.36)),
+    0 4px 16px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* 交互：仅当前控件内部轻微发光，顶栏在主要操作交互时接受柔和反射 */
+html[data-skin='liquid'] :is(.app-topbar, #sidebar .side-tabs, .btn:not(.ghost)):is(:hover, :focus-visible)::after {
+  background-color: color-mix(in srgb, var(--lg-control-fill) 88%, var(--lg-inner-glow));
+  box-shadow: inset 0 1px 0 var(--lg-specular), inset 0 0 10px -6px var(--lg-inner-glow);
+}
+
+html[data-skin='liquid'] .app-topbar:has(.btn.primary:is(:hover, :focus-visible))::after {
+  box-shadow: inset 0 1px 0 var(--lg-specular), inset 0 0 24px -18px var(--lg-reflect);
+}
+
+/* 玻璃容器内的子控件关闭玻璃，避免叠放玻璃元素 */
+html[data-skin='liquid'] :is(.app-topbar .btn, .app-topbar .app-switch,
+  #sidebar .side-tabs .side-tab) {
+  background-color: transparent;
   background-image: none;
   border-color: transparent;
   box-shadow: none;
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-html[data-skin='liquid'] .dialog::backdrop {
-  background: rgba(8, 10, 28, 0.28);
-  backdrop-filter: blur(8px) saturate(130%);
-  -webkit-backdrop-filter: blur(8px) saturate(130%);
+html[data-skin='liquid'] :is(.app-topbar .btn, .app-topbar .app-switch,
+  #sidebar .side-tabs .side-tab)::before,
+html[data-skin='liquid'] :is(.app-topbar .btn, .app-topbar .app-switch,
+  #sidebar .side-tabs .side-tab)::after {
+  display: none;
+}
+
+/* 工具栏中的小按钮保持透明无边框：iOS 只在交互时浮现柔和底色
+   用视图 ID 提升特异性，压过 #view-translate .btn 等局部规则 */
+html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, #sidebar, .app-topbar)
+  .btn.tiny:not(.primary) {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, #sidebar, .app-topbar)
+  .btn.tiny:not(.primary)::before,
+html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, #sidebar, .app-topbar)
+  .btn.tiny:not(.primary)::after {
+  display: none;
+}
+
+html[data-skin='liquid'] :is(#view-translate, #view-paper, #view-kg, #sidebar, .app-topbar)
+  .btn.tiny:not(.primary):is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--lg-hover-fill);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* 顶栏与标签栏内的按钮：iOS 风格的透明无边框按钮，悬停只浮现柔和中性底色 */
+html[data-skin='liquid'] :is(.app-topbar .btn, #sidebar .side-tabs .side-tab):is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--lg-hover-fill);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-skin='liquid'] .app-topbar .btn.primary {
+  background-color: color-mix(in srgb, var(--app-accent) 76%, var(--lg-content));
+  color: var(--lg-small-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-skin='liquid'] .app-topbar .btn.primary:is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--app-accent);
+}
+
+html[data-skin='liquid'] .app-switch {
+  background-color: var(--lg-content);
+  border-color: var(--lg-line);
+}
+
+/* 小元素（图标、字形）随下方亮度由浅变深以保证可辨 */
+html[data-skin='liquid'] :is(.btn.icon svg, .app-switch button.active,
+  #sidebar .side-tab.active, .theme-range b) {
+  color: var(--lg-small-ink);
+}
+
+/* 滚动：向下收缩标签栏让位内容，向上流畅展开 */
+html[data-skin='liquid'] .app-topbar {
+  transition: flex-basis 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 布局状态单向流动：JS 只写根级 data-bar，组件只读根级 --topbar-h */
+html[data-bar='compact'] {
+  --topbar-h: 44px;
+}
+
+html[data-bar='compact'] .app-topbar {
+  transform: translateY(-3px);
+}
+
+html[data-bar='compact'] #sidebar .side-tabs {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* 出现/消失：缩放过渡（不使用淡入淡出） */
+html[data-skin='liquid'] :is(dialog.unified-settings, .dialog) {
+  transform: scale(0.93);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), display 0.26s allow-discrete;
+}
+
+html[data-skin='liquid'] :is(dialog.unified-settings[open], .dialog[open]) {
+  transform: scale(1);
+}
+
+html[data-skin='liquid'] .modal {
+  transform: scale(0.93);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), display 0.24s allow-discrete;
+}
+
+html[data-skin='liquid'] .modal:not([hidden]) {
+  transform: scale(1);
+}
+
+@starting-style {
+  html[data-skin='liquid'] :is(dialog.unified-settings[open], .dialog[open]),
+  html[data-skin='liquid'] .modal:not([hidden]) {
+    transform: scale(0.93);
+  }
+}
+
+/* 遮罩只做调暗，不叠加额外模糊层 */
+html[data-skin='liquid'] :is(.dialog, dialog.unified-settings, .modal)::backdrop {
+  background: color-mix(in srgb, var(--overlay-scrim) 60%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* ------------------------------ 图谱变量适配 ------------------------------ */
 
-html[data-skin='glass'][data-theme='dark'] .kg-view,
+/* Acrylic 皮肤下图谱仍使用不透明 Mica 表面，色彩随配色主题派生 */
+html[data-skin='glass'] .kg-view {
+  --panel: var(--mica-surface);
+  --panel-2: var(--mica-surface-2);
+  --panel-3: var(--mica-base);
+  --border: var(--line);
+  --border-soft: var(--line-soft);
+  --graph-bg: var(--mica-base);
+  --node-bg: var(--mica-surface);
+  --node-border: var(--line);
+}
+
 html[data-skin='liquid'][data-theme='dark'] .kg-view {
   --panel: color-mix(in srgb, var(--bg) 58%, transparent);
   --panel-2: color-mix(in srgb, var(--bg) 46%, transparent);
@@ -747,7 +1117,6 @@ html[data-skin='liquid'][data-theme='dark'] .kg-view {
   --node-border: var(--glass-line);
 }
 
-html[data-skin='glass'][data-theme='light'] .kg-view,
 html[data-skin='liquid'][data-theme='light'] .kg-view {
   --panel: color-mix(in srgb, var(--bg) 72%, transparent);
   --panel-2: color-mix(in srgb, var(--bg) 60%, transparent);

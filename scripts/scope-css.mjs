@@ -90,7 +90,7 @@ function scopeList(list) {
 }
 
 /** 递归处理一段 CSS，产出 view / side 两份 */
-function process(css, { inAtRule = false } = {}) {
+function processCss(css, { inAtRule = false } = {}) {
   const view = [];
   const side = [];
   let i = 0;
@@ -126,7 +126,7 @@ function process(css, { inAtRule = false } = {}) {
       continue;
     }
     if (trimmed.startsWith('@media') || trimmed.startsWith('@supports')) {
-      const inner = process(body, { inAtRule: true });
+      const inner = processCss(body, { inAtRule: true });
       if (inner.view.length) view.push(`${trimmed} {\n  ${inner.view.join('\n  ')}\n}`);
       if (inner.side.length) side.push(`${trimmed} {\n  ${inner.side.join('\n  ')}\n}`);
       continue;
@@ -152,30 +152,41 @@ function process(css, { inAtRule = false } = {}) {
   return { view, side };
 }
 
-if (!fs.existsSync(SRC)) {
-  console.error(`找不到源样式：${SRC}`);
-  process.exit(1);
+/** 在内存中生成两份作用域 CSS，供 CLI 与一致性校验共用 */
+export function generate() {
+  if (!fs.existsSync(SRC)) throw new Error(`找不到源样式：${SRC}`);
+  const css = fs.readFileSync(SRC, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const palette = (selector) => {
+    const re = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`);
+    const hit = css.match(re);
+    return hit ? hit[1].trim() : '';
+  };
+  const lightVars = palette(':root');
+  const darkVars = palette('[data-theme="dark"]');
+  const { view, side } = processCss(css);
+  const header = (what, scope) => `/* 由 scripts/scope-css.mjs 生成，请勿直接编辑。源：public/translate/styles.raw.css
+   作用域：${scope}（${what}） */\n`;
+  const sidePalette = [
+    lightVars ? `${SIDE} { ${lightVars} }` : '',
+    darkVars ? `html[data-theme='dark'] ${SIDE} { ${darkVars} }` : '',
+  ].filter(Boolean).join('\n');
+  return {
+    view: `${header('翻译视图', VIEW)}\n${view.join('\n')}\n`,
+    side: `${header('跨视图侧栏', SIDE)}\n${sidePalette}\n${side.join('\n')}\n`,
+    counts: { view: view.length, side: side.length },
+  };
 }
 
-const css = fs.readFileSync(SRC, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const palette = (selector) => {
-  const re = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`);
-  const hit = css.match(re);
-  return hit ? hit[1].trim() : '';
-};
-const lightVars = palette(':root');
-const darkVars = palette('[data-theme="dark"]');
-const { view, side } = process(css);
-
-const header = (what, scope) => `/* 由 scripts/scope-css.mjs 生成，请勿直接编辑。源：public/translate/styles.raw.css
-   作用域：${scope}（${what}） */\n`;
-
-fs.writeFileSync(OUT_VIEW, `${header('翻译视图', VIEW)}\n${view.join('\n')}\n`, 'utf8');
-const sidePalette = [
-  lightVars ? `${SIDE} { ${lightVars} }` : '',
-  darkVars ? `html[data-theme='dark'] ${SIDE} { ${darkVars} }` : '',
-].filter(Boolean).join('\n');
-fs.writeFileSync(OUT_SIDE, `${header('跨视图侧栏', SIDE)}\n${sidePalette}\n${side.join('\n')}\n`, 'utf8');
-
-console.log(`  ✓ ${path.relative(ROOT, OUT_VIEW)}  ${view.length} 条规则`);
-console.log(`  ✓ ${path.relative(ROOT, OUT_SIDE)}  ${side.length} 条规则`);
+const isCli = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isCli) {
+  try {
+    const out = generate();
+    fs.writeFileSync(OUT_VIEW, out.view, 'utf8');
+    fs.writeFileSync(OUT_SIDE, out.side, 'utf8');
+    console.log(`  ✓ ${path.relative(ROOT, OUT_VIEW)}  ${out.counts.view} 条规则`);
+    console.log(`  ✓ ${path.relative(ROOT, OUT_SIDE)}  ${out.counts.side} 条规则`);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+}

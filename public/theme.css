@@ -1,102 +1,195 @@
 /* ==========================================================================
-   全局配色：取自 papertrans
-   暖白 / 中性灰两套色板，翻译、精读、图谱三个视图统一。
-   只覆盖颜色变量，不动任何布局；主题仍由 html[data-theme] 切换。
+   全局配色色板：由「核心主题色 + 派生色」组成，三视图与三种皮肤共用。
+   - html[data-palette] 只覆盖核心色（--app-bg / --app-accent 等），
+     --app-* 派生色与 --bg/--panel/--accent 等旧变量统一由核心色计算，
+     因此切换配色时纸张、边框、图谱、连线、阴影都会自动跟随主题色。
+   - 用户自定义强调色/背景色会覆盖对应核心色，同样保持全 UI 联动。
    ========================================================================== */
 
-html[data-theme='light'] {
-  --bg: #f4f2ed;
-  --bg-soft: #faf9f6;
-  --panel: #ffffff;
-  --panel-2: #faf9f6;
-  --line: #e5e1d8;
-  --line-soft: #efece5;
-  --text: #1b1c1e;
-  --text-dim: #43474e;
-  --muted: #878d96;
-  --accent: #4f46e5;
-  --accent-soft: rgba(79, 70, 229, 0.07);
-  --accent-2: #6366f1;
-  --ok: #2f9e73;
-  --warn: #b8791f;
-  --danger: #d14343;
-  --shadow: 0 1px 2px rgba(20, 20, 25, 0.06), 0 8px 28px rgba(20, 20, 25, 0.08);
-  --paper-bg: #dcd8cf;
-  --mark: rgba(79, 70, 229, 0.16);
-  color-scheme: light;
-}
+/* 派生色与全局别名已统一移入 tokens.css，本文件只定义 palette 核心色 */
 
 html[data-theme='dark'] {
-  --bg: #141518;
-  --bg-soft: #1b1d21;
-  --panel: #1b1d21;
-  --panel-2: #202329;
-  --line: #2b2f36;
-  --line-soft: #24272d;
-  --text: #e9e7e2;
-  --text-dim: #b3b8c0;
-  --muted: #767d88;
-  --accent: #8b85ff;
-  --accent-soft: rgba(139, 133, 255, 0.1);
-  --accent-2: #a5a0ff;
-  --ok: #4fc99a;
-  --warn: #d8a24f;
-  --danger: #e0706f;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 34px rgba(0, 0, 0, 0.5);
-  --paper-bg: #0e0f11;
-  --mark: rgba(139, 133, 255, 0.22);
+  --app-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 34px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
 
-/* 图谱自带一套变量（作用域在 .kg-view），这里对齐同一套色板 */
-html[data-theme='dark'] .kg-view {
-  --bg: #141518;
-  --panel: #1b1d21;
-  --panel-2: #202329;
-  --panel-3: #252a33;
-  --border: #2b2f36;
-  --border-soft: #24272d;
-  --text: #e9e7e2;
-  --muted: #b3b8c0;
-  --faint: #767d88;
-  --accent: #8b85ff;
-  --accent-soft: rgba(139, 133, 255, 0.1);
-  --danger: #e0706f;
-  --ok: #4fc99a;
-  --warn: #d8a24f;
-  --graph-bg: #0e0f11;
-  --node-bg: #202329;
-  --node-border: #333842;
-  --node-text: #e9e7e2;
-  --edge-prereq: #8b85ff;
-  --edge-extends: #a5a0ff;
-  --edge-related: #767d88;
-  --edge-flow: #35a89b;
-  --shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+/* ---------------------------------- 经典（默认） ---------------------------------- */
+
+html[data-theme='light'] {
+  --app-bg: #f4f2ed;
+  --app-panel: #ffffff;
+  --app-panel-2: #faf9f6;
+  --app-line: #e5e1d8;
+  --app-text: #1b1c1e;
+  --app-muted: #878d96;
+  --app-accent: #4f46e5;
+  --app-accent-2: #6366f1;
+  --app-ok: #2f9e73;
+  --app-warn: #b8791f;
+  --app-danger: #d14343;
 }
 
-html[data-theme='light'] .kg-view {
-  --bg: #f4f2ed;
-  --panel: #ffffff;
-  --panel-2: #faf9f6;
-  --panel-3: #efece5;
-  --border: #e5e1d8;
-  --border-soft: #efece5;
-  --text: #1b1c1e;
-  --muted: #5c6167;
-  --faint: #878d96;
-  --accent: #4f46e5;
-  --accent-soft: rgba(79, 70, 229, 0.07);
-  --danger: #d14343;
-  --ok: #2f9e73;
-  --warn: #b8791f;
-  --graph-bg: #faf9f6;
-  --node-bg: #ffffff;
-  --node-border: #dcd6c9;
-  --node-text: #1b1c1e;
-  --edge-prereq: #4f46e5;
-  --edge-extends: #7c6cf0;
-  --edge-related: #9a9489;
-  --edge-flow: #1f8f84;
-  --shadow: 0 8px 24px rgba(20, 20, 25, 0.1);
+html[data-theme='dark'] {
+  --app-bg: #141518;
+  --app-panel: #1b1d21;
+  --app-panel-2: #202329;
+  --app-line: #2b2f36;
+  --app-text: #e9e7e2;
+  --app-muted: #767d88;
+  --app-accent: #8b85ff;
+  --app-accent-2: #a5a0ff;
+  --app-ok: #4fc99a;
+  --app-warn: #d8a24f;
+  --app-danger: #e0706f;
+}
+
+/* ---------------------------------- 深海蓝 ---------------------------------- */
+
+html[data-palette='ocean'][data-theme='light'] {
+  --app-bg: #eef5fa;
+  --app-panel: #ffffff;
+  --app-panel-2: #f5f9fc;
+  --app-line: #d3e3ef;
+  --app-text: #102436;
+  --app-muted: #648098;
+  --app-accent: #0077c8;
+  --app-accent-2: #2aa8e0;
+  --app-ok: #1e9b83;
+}
+
+html[data-palette='ocean'][data-theme='dark'] {
+  --app-bg: #0b1622;
+  --app-panel: #102033;
+  --app-panel-2: #162a40;
+  --app-line: #1f3952;
+  --app-text: #e3f0fa;
+  --app-muted: #7896ae;
+  --app-accent: #4db8ff;
+  --app-accent-2: #6ad8f5;
+  --app-ok: #43cfb0;
+}
+
+/* ---------------------------------- 苔原绿 ---------------------------------- */
+
+html[data-palette='forest'][data-theme='light'] {
+  --app-bg: #f1f5ef;
+  --app-panel: #ffffff;
+  --app-panel-2: #f7faf5;
+  --app-line: #dbe5d6;
+  --app-text: #1b2a1e;
+  --app-muted: #6d806e;
+  --app-accent: #2f855a;
+  --app-accent-2: #52a878;
+}
+
+html[data-palette='forest'][data-theme='dark'] {
+  --app-bg: #0e1713;
+  --app-panel: #15221b;
+  --app-panel-2: #1b2c23;
+  --app-line: #263b2f;
+  --app-text: #e4efe6;
+  --app-muted: #7d9882;
+  --app-accent: #63d29a;
+  --app-accent-2: #8be3b6;
+}
+
+/* ---------------------------------- 琥珀暖阳 ---------------------------------- */
+
+html[data-palette='amber'][data-theme='light'] {
+  --app-bg: #faf5ec;
+  --app-panel: #ffffff;
+  --app-panel-2: #fcf8f0;
+  --app-line: #ebdfc9;
+  --app-text: #2b2117;
+  --app-muted: #917e66;
+  --app-accent: #c96a12;
+  --app-accent-2: #e8963c;
+}
+
+html[data-palette='amber'][data-theme='dark'] {
+  --app-bg: #1a140e;
+  --app-panel: #241c14;
+  --app-panel-2: #2e241a;
+  --app-line: #3f3122;
+  --app-text: #f3e8d8;
+  --app-muted: #a59178;
+  --app-accent: #f0a44a;
+  --app-accent-2: #f7c37a;
+}
+
+/* ---------------------------------- 玫瑰石英 ---------------------------------- */
+
+html[data-palette='rose'][data-theme='light'] {
+  --app-bg: #faf1f4;
+  --app-panel: #ffffff;
+  --app-panel-2: #fdf7f9;
+  --app-line: #efdce3;
+  --app-text: #2b1a22;
+  --app-muted: #967683;
+  --app-accent: #c93b78;
+  --app-accent-2: #e06a9d;
+}
+
+html[data-palette='rose'][data-theme='dark'] {
+  --app-bg: #1b1017;
+  --app-panel: #261621;
+  --app-panel-2: #311d2b;
+  --app-line: #462a3b;
+  --app-text: #f7e6ee;
+  --app-muted: #ab8497;
+  --app-accent: #ff7eb3;
+  --app-accent-2: #ffa8cf;
+}
+
+/* ---------------------------------- 石墨灰 ---------------------------------- */
+
+html[data-palette='slate'][data-theme='light'] {
+  --app-bg: #f2f4f7;
+  --app-panel: #ffffff;
+  --app-panel-2: #f7f8fa;
+  --app-line: #dce1e8;
+  --app-text: #1c222b;
+  --app-muted: #7b8696;
+  --app-accent: #475569;
+  --app-accent-2: #64748b;
+}
+
+html[data-palette='slate'][data-theme='dark'] {
+  --app-bg: #101318;
+  --app-panel: #171b22;
+  --app-panel-2: #1d222b;
+  --app-line: #2b323d;
+  --app-text: #e5e9ef;
+  --app-muted: #8893a3;
+  --app-accent: #94a3b8;
+  --app-accent-2: #b6c2d1;
+}
+
+/* ---------------------------------- 图谱色板 ---------------------------------- */
+/* 图谱变量也统一由核心色派生，与明暗模式及配色主题同步 */
+
+html .kg-view {
+  --bg: var(--app-bg);
+  --panel: var(--app-panel);
+  --panel-2: var(--app-panel-2);
+  --panel-3: var(--app-panel-3);
+  --border: var(--app-line);
+  --border-soft: var(--app-line-soft);
+  --text: var(--app-text);
+  --muted: var(--app-text-dim);
+  --faint: var(--app-muted);
+  --accent: var(--app-accent);
+  --accent-soft: var(--app-accent-soft);
+  --danger: var(--app-danger);
+  --ok: var(--app-ok);
+  --warn: var(--app-warn);
+  --graph-bg: var(--app-graph-bg);
+  --node-bg: var(--app-node-bg);
+  --node-border: var(--app-node-border);
+  --node-text: var(--app-node-text);
+  --edge-prereq: var(--app-edge-prereq);
+  --edge-extends: var(--app-edge-extends);
+  --edge-related: var(--app-edge-related);
+  --edge-flow: var(--app-edge-flow);
+  --shadow: var(--app-shadow);
 }

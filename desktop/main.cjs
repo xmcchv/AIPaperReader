@@ -242,6 +242,9 @@ function createWindow() {
     minHeight: 520,
     title: `${APP_NAME} v${APP_VERSION} 启动器`,
     icon: ICON_FILE,
+    // Win11 22H2+ 使用系统绘制的 Mica（低开销、与壁纸融合）；
+    // 旧系统忽略该选项，回退到 backgroundColor 深色底。
+    backgroundMaterial: 'mica',
     backgroundColor: '#0b0f16',
     autoHideMenuBar: true,
     show: false,

@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node --watch server/index.mjs",
-    "check": "node scripts/check.mjs",
+    "check": "node scripts/check.mjs && node scripts/check-css-scope.mjs",
+    "check:visual": "node scripts/visual-check.mjs",
     "css:scope": "node scripts/scope-css.mjs",
     "migrate:papertrans": "node scripts/migrate-papertrans.mjs",
     "encrypt:translate-keys": "node scripts/encrypt-translate-keys.mjs",
