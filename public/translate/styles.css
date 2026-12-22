@@ -15,8 +15,8 @@
   --accent-line: color-mix(in srgb, var(--app-accent) 28%, transparent);
   --pdf-bg: var(--app-paper-bg);
   --shadow: var(--app-shadow);
-  --card-font: 15px;
-  --radius: 10px;
+  --card-font: calc(var(--app-font, 14px) + 1px);
+  --radius: var(--app-radius);
   color-scheme: light; }
 html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(--app-accent) 38%, transparent);
   color-scheme: dark; }
@@ -27,8 +27,7 @@ html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(
   flex-direction: column;
   background: var(--bg);
   color: var(--ink);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font: var(--app-font, 14px)/1.5 var(--font);
   overflow: hidden;
   -webkit-font-smoothing: antialiased; }
 #view-translate button, #view-translate input, #view-translate select { font: inherit; color: inherit; }
@@ -46,47 +45,44 @@ html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(
   text-overflow: ellipsis;
   white-space: nowrap; }
 #view-translate .file-chip .dot { width: 6px; height: 6px; border-radius: 50%;
-  background: #22c55e;
+  background: var(--ok);
   flex: 0 0 auto; }
 #view-translate .spacer { flex: 1 1 auto; }
 #view-translate .btn { display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: var(--control, 32px);
   padding: 0 13px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--app-control-border);
   background: var(--panel);
   color: var(--ink);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background .15s, border-color .15s, color .15s, transform .08s;
+  transition: background .15s, border-color .15s, color .15s;
   white-space: nowrap;
   user-select: none; }
-#view-translate .btn:hover:not(:disabled) { background: var(--panel-2); border-color: color-mix(in srgb, var(--ink-3) 40%, var(--line)); }
-#view-translate .btn:active:not(:disabled) { transform: translateY(0.5px); }
+#view-translate .btn:hover:not(:disabled) { background: var(--panel-2); border-color: var(--app-control-border); }
 #view-translate .btn:disabled { opacity: .42; cursor: not-allowed; }
 #view-translate .btn.primary { background: var(--accent);
   border-color: var(--accent);
-  color: #fff; }
+  color: var(--app-on-accent); }
 #view-translate .btn.primary:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); }
 #view-translate .btn.ghost { background: transparent; }
 #view-translate .btn.ghost:hover:not(:disabled) { background: var(--panel-2); }
 #view-translate .btn.icon { width: 32px; padding: 0; color: var(--ink-2); }
-#view-translate .btn.danger { color: #d14343; border-color: color-mix(in srgb, #d14343 32%, var(--line)); }
-#view-translate .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, #d14343 10%, transparent); }
-#view-translate [data-theme="dark"] .btn.danger { color: #ff8080; }
-#view-translate [data-theme="dark"] .btn.primary { color: #17171d; }
-#view-translate .btn.tiny { height: 24px;
-  min-width: 24px;
-  padding: 0 6px;
+#view-translate .btn.danger { color: var(--danger); border-color: var(--danger); }
+#view-translate .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+#view-translate .btn.tiny { height: var(--control-sm, 28px);
+  min-width: var(--control-sm, 28px);
+  padding: 0 8px;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs, 4px);
   color: var(--ink-2);
   line-height: 1; }
-#view-translate .btn.lg { height: 38px; padding: 0 20px; font-size: 14px; }
+#view-translate .btn.lg { height: var(--control-lg, 36px); padding: 0 20px; font-size: 14px; }
 #view-translate .progress-wrap { display: flex;
   align-items: center;
   gap: 9px;
@@ -262,9 +258,9 @@ body.editing.line-mode #view-translate .ln.gstart { box-shadow: inset 0 1px 0 co
 body.editing.line-mode #view-translate .ln:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 body.editing.line-mode #view-translate .ln.sel { background: color-mix(in srgb, var(--accent) 36%, transparent);
   box-shadow: inset 0 0 0 1px var(--accent); }
-body.editing.line-mode #view-translate .ln.orphan { background: repeating-linear-gradient(135deg, color-mix(in srgb, #d14343 16%, transparent) 0 3px, transparent 3px 7px); }
+body.editing.line-mode #view-translate .ln.orphan { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 16%, transparent) 0 3px, transparent 3px 7px); }
 #view-translate .mode-switch { display: inline-flex;
-  border: 1px solid var(--line);
+  border: 1px solid var(--app-control-border);
   border-radius: 7px;
   overflow: hidden;
   flex: 0 0 auto; }
@@ -279,11 +275,12 @@ body.editing.line-mode #view-translate .ln.orphan { background: repeating-linear
 #view-translate .mode-switch .chip + .chip { border-left: 1px solid var(--line); }
 #view-translate .mode-switch .chip:hover { background: var(--panel-2); }
 #view-translate .mode-switch .chip.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#view-translate .mode-switch .chip.on { box-shadow: inset 0 -2px 0 var(--accent); }
 #view-translate .hd { position: absolute;
   width: 9px;
   height: 9px;
   background: var(--accent);
-  border: 1.5px solid #fff;
+  border: 1.5px solid var(--panel);
   border-radius: 2px;
   display: none;
   z-index: 7;
@@ -325,7 +322,7 @@ body.editing #view-translate .blk { cursor: pointer; }
   overflow-x: auto;
   scrollbar-width: none; }
 #view-translate .sel-bar > * { flex: 0 0 auto; }
-#view-translate .sel-bar .btn.primary.tiny { height: 26px; }
+#view-translate .sel-bar .btn.primary.tiny { height: var(--control-sm, 28px); }
 #view-translate .sel-bar.pinned { box-shadow: 0 0 0 1px var(--accent-line), var(--shadow); }
 #view-translate .order-bar.pinned { box-shadow: var(--shadow); }
 body.editing.order-mode #view-translate .page { cursor: default; }
@@ -455,7 +452,7 @@ body.editing.order-mode #view-translate .card.order-picked .ord { color: #059669
   transition: opacity .15s, background .15s, color .15s;
   white-space: nowrap; }
 #view-translate .card:hover .mini, #view-translate .card.active .mini { opacity: 1; }
-#view-translate .mini:hover { background: var(--panel); border-color: var(--line); color: var(--ink); }
+#view-translate .mini:hover { background: var(--panel); border-color: var(--app-control-border); color: var(--ink); }
 #view-translate .card .en { margin: 0;
   font-family: Georgia, "Times New Roman", "Songti SC", serif;
   font-size: var(--card-font);
@@ -478,7 +475,7 @@ body.editing.order-mode #view-translate .card.order-picked .ord { color: #059669
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px dashed var(--line); }
-#view-translate .mini.always { opacity: 1; border-color: var(--line); flex: 0 0 auto; }
+#view-translate .mini.always { opacity: 1; border-color: var(--app-control-border); flex: 0 0 auto; }
 #view-translate .mini.always:hover { background: var(--panel-2); color: var(--ink); }
 #view-translate .split-panel { margin-top: 8px;
   border: 1px solid var(--line);
@@ -533,8 +530,7 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
 #view-translate .sk.w80 { width: 80%; }
 #view-translate .sk.w55 { width: 55%; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-#view-translate .zh-error { font-size: 12.5px; color: #d14343; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-#view-translate [data-theme="dark"] .zh-error { color: #ff8080; }
+#view-translate .zh-error { font-size: 12.5px; color: var(--danger); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #view-translate .zh-error button { border: 1px solid currentColor;
   background: transparent;
   color: inherit;
@@ -575,7 +571,7 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   height: 34px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   font-size: 13px;
   outline: none;
@@ -587,8 +583,8 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
 #view-translate .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 #view-translate .row .spacer { flex: 1; }
 #view-translate .test-result { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-#view-translate .test-result.ok { color: #0f9d6e; }
-#view-translate .test-result.err { color: #d14343; }
+#view-translate .test-result.ok { color: var(--ok); }
+#view-translate .test-result.err { color: var(--danger); }
 #view-translate .modal-foot { display: flex;
   align-items: center;
   gap: 8px;
@@ -614,8 +610,8 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
   animation: toastIn .18s ease-out;
   max-width: 70vw; }
-#view-translate .toast.err { background: #d14343; color: #fff; }
-#view-translate .toast.ok { background: #0f9d6e; color: #fff; }
+#view-translate .toast.err { background: var(--danger); color: var(--app-panel); }
+#view-translate .toast.ok { background: var(--ok); color: var(--app-panel); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
 #view-translate .drop-active::after { content: "松开以载入 PDF";
   position: fixed;

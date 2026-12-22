@@ -10,12 +10,39 @@
 import { buildLayeredLayout } from './graph.js';
 
 const GOLDEN_ANGLE = 2.399963229728653;
-const EDGE_COLORS = {
-  prereq: '#6ea8ff',
-  extends: '#b28aff',
-  related: '#93a0b8',
-  flow: '#3fd0bd',
+const CANVAS_COLOR_FALLBACK = {
+  bg: '#f6f4ef',
+  panel: '#fffdfa',
+  text: '#202328',
+  muted: '#5f6773',
+  accent: '#3d4db2',
+  accent2: '#5263c5',
+  ok: '#1f7553',
+  warn: '#87570f',
+  edges: { prereq: '#3d4db2', extends: '#5263c5', related: '#5f6773', flow: '#1f7553' },
 };
+
+/** Canvas 无法直接使用 CSS 变量：读取当前全局语义色，随配色与明暗实时更新。 */
+function readCanvasColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const token = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+  return {
+    bg: token('--app-bg', CANVAS_COLOR_FALLBACK.bg),
+    panel: token('--app-panel', CANVAS_COLOR_FALLBACK.panel),
+    text: token('--app-text', CANVAS_COLOR_FALLBACK.text),
+    muted: token('--app-muted', CANVAS_COLOR_FALLBACK.muted),
+    accent: token('--app-accent', CANVAS_COLOR_FALLBACK.accent),
+    accent2: token('--app-accent-2', CANVAS_COLOR_FALLBACK.accent2),
+    ok: token('--app-ok', CANVAS_COLOR_FALLBACK.ok),
+    warn: token('--app-warn', CANVAS_COLOR_FALLBACK.warn),
+    edges: {
+      prereq: token('--app-edge-prereq', CANVAS_COLOR_FALLBACK.edges.prereq),
+      extends: token('--app-edge-extends', CANVAS_COLOR_FALLBACK.edges.extends),
+      related: token('--app-edge-related', CANVAS_COLOR_FALLBACK.edges.related),
+      flow: token('--app-edge-flow', CANVAS_COLOR_FALLBACK.edges.flow),
+    },
+  };
+}
 
 const escapeText = (text) => String(text ?? '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
 
@@ -228,27 +255,18 @@ export class StarfieldView {
     const rect = this.canvas.getBoundingClientRect();
     const w = rect.width;
     const h = rect.height;
-    const light = document.documentElement.dataset.theme !== 'dark';
+    const colors = readCanvasColors();
 
     ctx.clearRect(0, 0, w, h);
-    const grad = ctx.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, Math.max(w, h) * 0.75);
-    if (light) {
-      grad.addColorStop(0, '#f3f5fb');
-      grad.addColorStop(1, '#dfe5f2');
-    } else {
-      grad.addColorStop(0, '#0c1230');
-      grad.addColorStop(1, '#05070f');
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    // 画布保持透明，让不透明的 .stage 表面接管画布颜色（与其它视图共用全局配色）。
 
     // 远景碎星（随视角轻转，增加纵深）
     for (const bg of this.background) {
       const p = this._project(bg);
       if (!p) continue;
       const tw = 0.4 + 0.6 * Math.abs(Math.sin(now / 1400 + bg.phase));
-      ctx.globalAlpha = (light ? 0.28 : 0.5) * tw * Math.min(1, p.scale * 6);
-      ctx.fillStyle = light ? '#6a7590' : '#9fb2ff';
+      ctx.globalAlpha = 0.32 * tw * Math.min(1, p.scale * 6);
+      ctx.fillStyle = colors.muted;
       ctx.beginPath();
       ctx.arc(p.x, p.y, bg.r * Math.max(0.4, p.scale), 0, Math.PI * 2);
       ctx.fill();
@@ -281,7 +299,7 @@ export class StarfieldView {
     }
     lines.sort((m, n) => n.pa.depth + n.pb.depth - (m.pa.depth + m.pb.depth));
     for (const line of lines) {
-      ctx.strokeStyle = line.onPath ? '#ffd479' : EDGE_COLORS[line.edge.type] || '#8fa3c8';
+      ctx.strokeStyle = line.onPath ? colors.accent2 : colors.edges[line.edge.type] || colors.muted;
       ctx.globalAlpha = line.alpha;
       ctx.lineWidth = line.onPath ? 2 : 1;
       ctx.beginPath();
@@ -309,20 +327,20 @@ export class StarfieldView {
       const { star, p, selected, onPath, dimmed, match } = item;
       const size = Math.max(1.2, star.r * p.scale * 2.4);
       const twinkle = 0.75 + 0.25 * Math.sin(now / 900 + star.phase);
-      let color = '#cfe0ff';
-      if (star.concept.stub) color = '#8b93a7';
-      else if (star.concept.kind === 'method') color = '#c0b4ff';
-      else if (star.concept.kind === 'formula') color = '#7fd8d8';
-      else if (star.concept.kind === 'result') color = '#ffbe85';
+      let color = colors.accent;
+      if (star.concept.stub) color = colors.muted;
+      else if (star.concept.kind === 'method') color = colors.accent2;
+      else if (star.concept.kind === 'formula') color = colors.ok;
+      else if (star.concept.kind === 'result') color = colors.warn;
       ctx.globalAlpha = dimmed ? 0.14 : twinkle * (0.55 + Math.min(0.45, p.scale));
       if (!dimmed && (selected || onPath || match)) {
-        ctx.shadowColor = selected || onPath ? '#ffd479' : '#ffffff';
+        ctx.shadowColor = selected || onPath ? colors.accent2 : colors.accent;
         ctx.shadowBlur = 18;
       } else {
         ctx.shadowColor = color;
         ctx.shadowBlur = size * 2.2;
       }
-      ctx.fillStyle = selected || onPath ? '#ffd479' : color;
+      ctx.fillStyle = selected || onPath ? colors.accent2 : color;
       ctx.beginPath();
       ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
       ctx.fill();
@@ -331,7 +349,7 @@ export class StarfieldView {
       // 标签：够近 / 选中 / 搜索命中才显示
       if (!dimmed && (selected || onPath || match || p.scale > 0.55)) {
         ctx.globalAlpha = dimmed ? 0.15 : Math.min(1, 0.35 + p.scale);
-        ctx.fillStyle = light ? '#25304a' : '#e8eeff';
+        ctx.fillStyle = colors.text;
         ctx.font = `${selected || onPath ? '600 ' : ''}${Math.max(10, Math.min(15, 12 * Math.max(0.8, p.scale * 1.4)))}px "Segoe UI", "Microsoft YaHei", sans-serif`;
         ctx.textAlign = 'left';
         const label = star.concept.name.length > 14 ? `${star.concept.name.slice(0, 13)}…` : star.concept.name;
@@ -344,7 +362,7 @@ export class StarfieldView {
     for (const item of drawList) {
       if (!item.selected) continue;
       const pulse = 1 + 0.12 * Math.sin(now / 300);
-      ctx.strokeStyle = '#ffd479';
+      ctx.strokeStyle = colors.accent2;
       ctx.globalAlpha = 0.9;
       ctx.lineWidth = 1.4;
       ctx.beginPath();

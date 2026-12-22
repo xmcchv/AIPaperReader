@@ -1,57 +1,60 @@
-/* 知识图谱 · 深/浅双主题，全部由 CSS 变量驱动 */.kg-view {
-  --bg: #0b0f16;
-  --panel: #111826;
-  --panel-2: #0e1420;
-  --panel-3: #16202f;
-  --border: #222d40;
-  --border-soft: #1a2333;
-  --text: #e7edf8;
-  --muted: #8a97ae;
-  --faint: #5f6c83;
-  --accent: #4da3ff;
-  --accent-soft: rgba(77, 163, 255, 0.14);
-  --danger: #f0666b;
-  --ok: #35c78b;
-  --warn: #e2a13a;
+/* 知识图谱 · 接入全局配色；独立打开时保留深色兜底值。 */
+.kg-view {
+  --bg: var(--app-bg, #0b0f16);
+  --panel: var(--app-panel, #111826);
+  --panel-2: var(--app-panel-2, #0e1420);
+  --panel-3: var(--app-panel-3, #16202f);
+  --border: var(--app-line, #222d40);
+  --border-soft: var(--app-line-soft, #1a2333);
+  --text: var(--app-text, #e7edf8);
+  --muted: var(--app-muted, #8a97ae);
+  --faint: var(--app-muted, #5f6c83);
+  --accent: var(--app-accent, #4da3ff);
+  --accent-soft: var(--app-accent-soft, rgba(77, 163, 255, 0.14));
+  --danger: var(--app-danger, #f0666b);
+  --ok: var(--app-ok, #35c78b);
+  --warn: var(--app-warn, #e2a13a);
 
-  --graph-bg: #0a0e15;
-  --node-bg: #16202f;
-  --node-border: #2c3a52;
-  --node-text: #dce6f6;
-  --edge-prereq: #5c93f5;
-  --edge-extends: #9b7df2;
-  --edge-related: #64748c;
-  --edge-flow: #26a79a;
+  --graph-bg: var(--app-graph-bg, #0a0e15);
+  --node-bg: var(--app-node-bg, #16202f);
+  --node-border: var(--app-node-border, #2c3a52);
+  --node-text: var(--app-node-text, #dce6f6);
+  --edge-prereq: var(--app-edge-prereq, #5c93f5);
+  --edge-extends: var(--app-edge-extends, #9b7df2);
+  --edge-related: var(--app-edge-related, #64748c);
+  --edge-flow: var(--app-edge-flow, #26a79a);
 
-  --shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
-  --radius: 12px;
+  --shadow: var(--app-shadow, 0 18px 44px rgba(0, 0, 0, 0.42));
+  --radius: var(--app-radius, 12px);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}html[data-theme='light'] .kg-view {
-  --bg: #f5f7fb;
-  --panel: #ffffff;
-  --panel-2: #fbfcfe;
-  --panel-3: #eef2f9;
-  --border: #e0e6f0;
-  --border-soft: #edf1f7;
-  --text: #1b2331;
-  --muted: #66748c;
-  --faint: #93a0b5;
-  --accent: #2f6ee0;
-  --accent-soft: rgba(47, 110, 224, 0.1);
-  --danger: #d64545;
-  --ok: #1f9d63;
-  --warn: #b97a14;
+}
 
-  --graph-bg: #fbfcff;
-  --node-bg: #ffffff;
-  --node-border: #c9d3e4;
-  --node-text: #1b2331;
-  --edge-prereq: #3f7be0;
-  --edge-extends: #7a5fe0;
-  --edge-related: #97a3b8;
-  --edge-flow: #17998c;
+html[data-theme='light'] .kg-view {
+  --bg: var(--app-bg, #f5f7fb);
+  --panel: var(--app-panel, #ffffff);
+  --panel-2: var(--app-panel-2, #fbfcfe);
+  --panel-3: var(--app-panel-3, #eef2f9);
+  --border: var(--app-line, #e0e6f0);
+  --border-soft: var(--app-line-soft, #edf1f7);
+  --text: var(--app-text, #1b2331);
+  --muted: var(--app-muted, #66748c);
+  --faint: var(--app-muted, #93a0b5);
+  --accent: var(--app-accent, #2f6ee0);
+  --accent-soft: var(--app-accent-soft, rgba(47, 110, 224, 0.1));
+  --danger: var(--app-danger, #d64545);
+  --ok: var(--app-ok, #1f9d63);
+  --warn: var(--app-warn, #b97a14);
 
-  --shadow: 0 14px 34px rgba(24, 39, 75, 0.12);
+  --graph-bg: var(--app-graph-bg, #fbfcff);
+  --node-bg: var(--app-node-bg, #ffffff);
+  --node-border: var(--app-node-border, #c9d3e4);
+  --node-text: var(--app-node-text, #1b2331);
+  --edge-prereq: var(--app-edge-prereq, #3f7be0);
+  --edge-extends: var(--app-edge-extends, #7a5fe0);
+  --edge-related: var(--app-edge-related, #97a3b8);
+  --edge-flow: var(--app-edge-flow, #17998c);
+
+  --shadow: var(--app-shadow, 0 14px 34px rgba(24, 39, 75, 0.12));
 }.kg-view * {
   box-sizing: border-box;
 }.kg-view, .kg-view {
@@ -60,7 +63,7 @@
 }.kg-view {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font: var(--app-font, 14px)/1.55 var(--font, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif);
   display: grid;
   grid-template-rows: 58px 1fr;
   overflow: hidden;
@@ -73,8 +76,8 @@
   gap: 6px;
   max-width: 280px;
   padding: 5px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   color: var(--text);
   font-size: 13.5px;
@@ -182,7 +185,7 @@
   width: 100%;
   padding: 8px 12px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   outline: none;
 }.kg-view .search input:focus {
@@ -206,12 +209,13 @@
   color: var(--text);
   font-weight: 600;
 }/* ---------------------------------- 按钮 ---------------------------------- */.kg-view .btn {
-  border-radius: 9px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   color: inherit;
   text-decoration: none;
-  padding: 7px 12px;
+  height: var(--control, 32px);
+  padding: 0 12px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, transform 0.1s;
   white-space: nowrap;
@@ -221,18 +225,21 @@
   transform: translateY(1px);
 }.kg-view .btn.primary {
   background: var(--accent);
-  border-color: transparent;
-  color: #fff;
+  border-color: var(--accent);
+  color: var(--app-on-accent, #fff);
   font-weight: 600;
 }.kg-view .btn.primary:hover {
-  filter: brightness(1.07);
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  filter: none;
 }.kg-view .btn.ghost {
   background: transparent;
 }.kg-view .btn.small {
-  padding: 5px 9px;
+  height: var(--control-sm, 28px);
+  padding: 0 9px;
   font-size: 12px;
 }.kg-view .btn.icon {
-  padding: 6px 9px;
+  padding: 0 9px;
   min-width: 32px;
 }.kg-view .btn[disabled] {
   opacity: 0.55;
@@ -248,8 +255,8 @@
   color: var(--danger);
 }.kg-view .seg-group {
   display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--radius-sm, 8px);
   overflow: hidden;
   background: var(--panel-2);
 }.kg-view .seg-group.wide {
@@ -269,6 +276,7 @@
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }/* ---------------------------------- 布局 ---------------------------------- */.kg-view .workspace {
   display: grid;
   grid-template-columns: 292px minmax(0, 1fr) 372px;
@@ -746,8 +754,8 @@
 }.kg-view .detail-edit input, .kg-view .detail-edit textarea {
   width: 100%;
   padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   outline: none;
   resize: vertical;
@@ -827,8 +835,8 @@
 }.kg-view .field input, .kg-view .field textarea, .kg-view .field select {
   width: 100%;
   padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--app-control-border);
   background: var(--panel-2);
   color: var(--text);
   outline: none;

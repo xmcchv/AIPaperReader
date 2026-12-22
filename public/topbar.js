@@ -136,7 +136,8 @@ function init() {
   for (const header of document.querySelectorAll('[data-topbar]')) {
     const view = header.dataset.topbar;
     if (!VIEWS.includes(view)) continue;
-    header.insertAdjacentHTML('afterbegin', sidebarHtml(view) + cardsToggleHtml(view) + diagramToggleHtml(view) + NAV + brandHtml(view));
+    // 顶栏阅读顺序：产品标识 → 全局视图切换 → 当前视图面板控制。
+    header.insertAdjacentHTML('afterbegin', brandHtml(view) + NAV + sidebarHtml(view) + cardsToggleHtml(view) + diagramToggleHtml(view));
     header.insertAdjacentHTML('beforeend', utilsHtml());
   }
 }

@@ -1,168 +1,211 @@
 /* ==========================================================================
    全局配色色板：由「核心主题色 + 派生色」组成，三视图与三种皮肤共用。
-   - html[data-palette] 只覆盖核心色（--app-bg / --app-accent 等），
-     --app-* 派生色与 --bg/--panel/--accent 等旧变量统一由核心色计算，
-     因此切换配色时纸张、边框、图谱、连线、阴影都会自动跟随主题色。
+   - html[data-palette] 只覆盖语义色与中性表面的核心值；
+     --app-* 派生色与 --bg/--panel/--accent 等旧变量统一由核心色计算。
+   - 六套配色保持相同的信息层级与可读性：正文、次要文字、主色和状态色
+     在各自底色上均不低于 WCAG AA（4.5:1）。
    - 用户自定义强调色/背景色会覆盖对应核心色，同样保持全 UI 联动。
    ========================================================================== */
 
 /* 派生色与全局别名已统一移入 tokens.css，本文件只定义 palette 核心色 */
 
 html[data-theme='dark'] {
-  --app-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 34px rgba(0, 0, 0, 0.5);
+  --overlay-scrim: rgba(2, 5, 10, 0.68);
+  --app-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.34);
+  --app-shadow-float: 0 24px 72px rgba(0, 0, 0, 0.56);
   color-scheme: dark;
 }
 
 /* ---------------------------------- 经典（默认） ---------------------------------- */
 
 html[data-theme='light'] {
-  --app-bg: #f4f2ed;
-  --app-panel: #ffffff;
-  --app-panel-2: #faf9f6;
-  --app-line: #e5e1d8;
-  --app-text: #1b1c1e;
-  --app-muted: #878d96;
-  --app-accent: #4f46e5;
-  --app-accent-2: #6366f1;
-  --app-ok: #2f9e73;
-  --app-warn: #b8791f;
-  --app-danger: #d14343;
+  --app-bg: #f6f4ef;
+  --app-panel: #fffdfa;
+  --app-panel-2: #faf8f3;
+  --app-line: #dcd8cf;
+  --app-text: #202328;
+  --app-muted: #5f6773;
+  --app-accent: #3d4db2;
+  --app-accent-2: #5263c5;
+  --app-ok: #1f7553;
+  --app-warn: #87570f;
+  --app-danger: #ae2634;
+  --app-on-accent: #ffffff;
 }
 
 html[data-theme='dark'] {
-  --app-bg: #141518;
-  --app-panel: #1b1d21;
-  --app-panel-2: #202329;
-  --app-line: #2b2f36;
-  --app-text: #e9e7e2;
-  --app-muted: #767d88;
-  --app-accent: #8b85ff;
-  --app-accent-2: #a5a0ff;
-  --app-ok: #4fc99a;
-  --app-warn: #d8a24f;
-  --app-danger: #e0706f;
+  --app-bg: #15171b;
+  --app-panel: #1c1f25;
+  --app-panel-2: #23272f;
+  --app-line: #363c46;
+  --app-text: #e8e9e5;
+  --app-muted: #9aa3b1;
+  --app-accent: #a6aeff;
+  --app-accent-2: #bdc3ff;
+  --app-ok: #6ed3a5;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #12141b;
 }
 
 /* ---------------------------------- 深海蓝 ---------------------------------- */
 
 html[data-palette='ocean'][data-theme='light'] {
-  --app-bg: #eef5fa;
-  --app-panel: #ffffff;
-  --app-panel-2: #f5f9fc;
-  --app-line: #d3e3ef;
-  --app-text: #102436;
-  --app-muted: #648098;
-  --app-accent: #0077c8;
-  --app-accent-2: #2aa8e0;
-  --app-ok: #1e9b83;
+  --app-bg: #f2f6f8;
+  --app-panel: #fcfdfe;
+  --app-panel-2: #f5f8fa;
+  --app-line: #d4dee5;
+  --app-text: #14212c;
+  --app-muted: #536675;
+  --app-accent: #155e91;
+  --app-accent-2: #226fa3;
+  --app-ok: #1c735a;
+  --app-warn: #85580f;
+  --app-danger: #ae2b32;
+  --app-on-accent: #ffffff;
 }
 
 html[data-palette='ocean'][data-theme='dark'] {
-  --app-bg: #0b1622;
-  --app-panel: #102033;
-  --app-panel-2: #162a40;
-  --app-line: #1f3952;
-  --app-text: #e3f0fa;
-  --app-muted: #7896ae;
-  --app-accent: #4db8ff;
-  --app-accent-2: #6ad8f5;
-  --app-ok: #43cfb0;
+  --app-bg: #111920;
+  --app-panel: #18232c;
+  --app-panel-2: #1e2c36;
+  --app-line: #30414e;
+  --app-text: #e4edf1;
+  --app-muted: #95a8b5;
+  --app-accent: #78c5f0;
+  --app-accent-2: #9ed7f5;
+  --app-ok: #6fd2b6;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #0e1720;
 }
 
 /* ---------------------------------- 苔原绿 ---------------------------------- */
 
 html[data-palette='forest'][data-theme='light'] {
-  --app-bg: #f1f5ef;
-  --app-panel: #ffffff;
-  --app-panel-2: #f7faf5;
-  --app-line: #dbe5d6;
-  --app-text: #1b2a1e;
-  --app-muted: #6d806e;
-  --app-accent: #2f855a;
-  --app-accent-2: #52a878;
+  --app-bg: #f3f5f1;
+  --app-panel: #fcfdfb;
+  --app-panel-2: #f6f8f4;
+  --app-line: #d8dfd6;
+  --app-text: #1b2520;
+  --app-muted: #586a5e;
+  --app-accent: #266b4e;
+  --app-accent-2: #347b5d;
+  --app-ok: #1f7553;
+  --app-warn: #845a12;
+  --app-danger: #aa2933;
+  --app-on-accent: #ffffff;
 }
 
 html[data-palette='forest'][data-theme='dark'] {
-  --app-bg: #0e1713;
-  --app-panel: #15221b;
-  --app-panel-2: #1b2c23;
-  --app-line: #263b2f;
-  --app-text: #e4efe6;
-  --app-muted: #7d9882;
-  --app-accent: #63d29a;
-  --app-accent-2: #8be3b6;
+  --app-bg: #131915;
+  --app-panel: #1b241e;
+  --app-panel-2: #222d26;
+  --app-line: #334238;
+  --app-text: #e6ede6;
+  --app-muted: #9aa9a0;
+  --app-accent: #8ccdaa;
+  --app-accent-2: #a7dabd;
+  --app-ok: #6ed3a5;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #0e1712;
 }
 
 /* ---------------------------------- 琥珀暖阳 ---------------------------------- */
 
 html[data-palette='amber'][data-theme='light'] {
-  --app-bg: #faf5ec;
-  --app-panel: #ffffff;
-  --app-panel-2: #fcf8f0;
-  --app-line: #ebdfc9;
-  --app-text: #2b2117;
-  --app-muted: #917e66;
-  --app-accent: #c96a12;
-  --app-accent-2: #e8963c;
+  --app-bg: #f7f4ed;
+  --app-panel: #fffdf8;
+  --app-panel-2: #faf7f0;
+  --app-line: #e0d8ca;
+  --app-text: #28221a;
+  --app-muted: #6b6050;
+  --app-accent: #8d561b;
+  --app-accent-2: #a06424;
+  --app-ok: #247250;
+  --app-warn: #87570f;
+  --app-danger: #ab2934;
+  --app-on-accent: #ffffff;
 }
 
 html[data-palette='amber'][data-theme='dark'] {
-  --app-bg: #1a140e;
-  --app-panel: #241c14;
-  --app-panel-2: #2e241a;
-  --app-line: #3f3122;
-  --app-text: #f3e8d8;
-  --app-muted: #a59178;
-  --app-accent: #f0a44a;
-  --app-accent-2: #f7c37a;
+  --app-bg: #191612;
+  --app-panel: #221d17;
+  --app-panel-2: #2a241d;
+  --app-line: #41382d;
+  --app-text: #eee8dd;
+  --app-muted: #b3a691;
+  --app-accent: #dfb284;
+  --app-accent-2: #eac6a0;
+  --app-ok: #6ed3a5;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #1b140d;
 }
 
 /* ---------------------------------- 玫瑰石英 ---------------------------------- */
 
 html[data-palette='rose'][data-theme='light'] {
-  --app-bg: #faf1f4;
-  --app-panel: #ffffff;
-  --app-panel-2: #fdf7f9;
-  --app-line: #efdce3;
-  --app-text: #2b1a22;
-  --app-muted: #967683;
-  --app-accent: #c93b78;
-  --app-accent-2: #e06a9d;
+  --app-bg: #f8f3f3;
+  --app-panel: #fffbfb;
+  --app-panel-2: #fbf6f6;
+  --app-line: #e0d5d7;
+  --app-text: #292023;
+  --app-muted: #6e5b61;
+  --app-accent: #9a395d;
+  --app-accent-2: #ae4a6e;
+  --app-ok: #247250;
+  --app-warn: #87570f;
+  --app-danger: #ae2634;
+  --app-on-accent: #ffffff;
 }
 
 html[data-palette='rose'][data-theme='dark'] {
-  --app-bg: #1b1017;
-  --app-panel: #261621;
-  --app-panel-2: #311d2b;
-  --app-line: #462a3b;
-  --app-text: #f7e6ee;
-  --app-muted: #ab8497;
-  --app-accent: #ff7eb3;
-  --app-accent-2: #ffa8cf;
+  --app-bg: #1a1417;
+  --app-panel: #231b1f;
+  --app-panel-2: #2b2226;
+  --app-line: #43363c;
+  --app-text: #f0e7e9;
+  --app-muted: #b5a1a8;
+  --app-accent: #eba1b7;
+  --app-accent-2: #f2bacb;
+  --app-ok: #6ed3a5;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #1c1115;
 }
 
 /* ---------------------------------- 石墨灰 ---------------------------------- */
 
 html[data-palette='slate'][data-theme='light'] {
-  --app-bg: #f2f4f7;
-  --app-panel: #ffffff;
-  --app-panel-2: #f7f8fa;
-  --app-line: #dce1e8;
-  --app-text: #1c222b;
-  --app-muted: #7b8696;
-  --app-accent: #475569;
-  --app-accent-2: #64748b;
+  --app-bg: #f3f5f7;
+  --app-panel: #fdfefe;
+  --app-panel-2: #f7f9fa;
+  --app-line: #d6dde3;
+  --app-text: #1c232b;
+  --app-muted: #576572;
+  --app-accent: #3e5b76;
+  --app-accent-2: #4e6d88;
+  --app-ok: #247250;
+  --app-warn: #87570f;
+  --app-danger: #ae2c34;
+  --app-on-accent: #ffffff;
 }
 
 html[data-palette='slate'][data-theme='dark'] {
-  --app-bg: #101318;
-  --app-panel: #171b22;
-  --app-panel-2: #1d222b;
-  --app-line: #2b323d;
-  --app-text: #e5e9ef;
-  --app-muted: #8893a3;
-  --app-accent: #94a3b8;
-  --app-accent-2: #b6c2d1;
+  --app-bg: #12161b;
+  --app-panel: #1a2027;
+  --app-panel-2: #212830;
+  --app-line: #343e4a;
+  --app-text: #e5eaf0;
+  --app-muted: #98a5b4;
+  --app-accent: #a3b6ca;
+  --app-accent-2: #bac9d8;
+  --app-ok: #6ed3a5;
+  --app-warn: #e2b267;
+  --app-danger: #f19292;
+  --app-on-accent: #10151a;
 }
 
 /* ---------------------------------- 图谱色板 ---------------------------------- */

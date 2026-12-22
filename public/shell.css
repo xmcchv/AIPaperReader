@@ -105,8 +105,8 @@ body {
 
 .app-topbar-placeholder {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: var(--control, 32px);
+  height: var(--control, 32px);
 }
 
 /* 视图切换：从原样式表迁入，三视图共用一份 */

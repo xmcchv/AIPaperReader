@@ -110,6 +110,8 @@ try {
     document.querySelector('button[data-skin="liquid"]').click();
     document.querySelector('button[data-palette="classic"]').click();
     d.close();
+    // 产品默认已改为浅色；此项回归需要显式切到深色验证模式联动。
+    document.querySelector('#view-paper [data-topbar-theme]').click();
     return document.documentElement.dataset.skin;
   })()`);
   await sleep(300);
@@ -121,15 +123,30 @@ try {
   // 1. 布局 token 单向数据流：收缩后三处高度一致
   const layout = JSON.parse(await evaluate(`(async () => {
     const t = document.querySelector('.history') || document.querySelector('.cards');
-    if (t) { t.scrollTop = 120; t.dispatchEvent(new Event('scroll')); }
+    let spacer = null;
+    if (t) {
+      // 小样本数据可能不足以滚动。临时补足滚动高度，确保覆盖真实的滚动收缩逻辑，
+      // 而不是跳过断言或改写用户数据。
+      if (t.scrollHeight <= t.clientHeight) {
+        spacer = document.createElement('div');
+        spacer.setAttribute('aria-hidden', 'true');
+        spacer.style.cssText = 'height:1200px;pointer-events:none';
+        t.appendChild(spacer);
+      }
+      t.scrollTop = 120;
+      t.dispatchEvent(new Event('scroll'));
+    }
     await new Promise(r => setTimeout(r, 350));
     const b = getComputedStyle(document.body);
-    return JSON.stringify({
+    const result = {
       bar: document.documentElement.getAttribute('data-bar'),
       topbar: getComputedStyle(document.querySelector('.app-topbar')).height,
       shell: b.getPropertyValue('--shell-top').trim(),
       sidebar: getComputedStyle(document.querySelector('#sidebar')).top,
-    });
+    };
+    // 先读取收缩结果，再移除临时滚动占位。
+    spacer?.remove();
+    return JSON.stringify(result);
   })()`));
   assert('收缩布局一致', layout.bar === 'compact' && layout.topbar === '44px' && layout.shell === '44px' && layout.sidebar === '44px', JSON.stringify(layout));
 
@@ -143,7 +160,7 @@ try {
 
   // 3. 工具栏小按钮无意外边框/发光
   const btn = JSON.parse(await evaluate(`(() => {
-    const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '清空');
+    const b = [...document.querySelectorAll('.pane-head button')].find(x => x.textContent.trim() === '清空');
     if (!b) return JSON.stringify({ skip: true });
     const cs = getComputedStyle(b);
     return JSON.stringify({ border: cs.borderColor, shadow: cs.boxShadow });

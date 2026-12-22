@@ -11,6 +11,10 @@
   --side-w: 248px;
   --radius: 12px;
   --radius-sm: 8px;
+  --radius-xs: 4px;
+  --control-sm: 28px;
+  --control: 32px;
+  --control-lg: 36px;
   --app-font: 14px;
   --app-radius: 12px;
   --glass-blur: 18px;
@@ -40,13 +44,17 @@ html:root {
   --app-panel-3: color-mix(in srgb, var(--app-panel-2) 86%, var(--app-bg));
   --app-line-soft: color-mix(in srgb, var(--app-line) 58%, var(--app-bg));
   --app-text-dim: color-mix(in srgb, var(--app-text) 76%, var(--app-bg));
-  --app-accent-soft: color-mix(in srgb, var(--app-accent) 11%, transparent);
-  --app-mark: color-mix(in srgb, var(--app-accent) 20%, transparent);
-  --app-paper-bg: color-mix(in srgb, var(--app-bg) 90%, var(--app-accent) 10%);
-  --app-graph-bg: color-mix(in srgb, var(--app-bg) 95%, var(--app-accent) 5%);
+  --app-accent-soft: color-mix(in srgb, var(--app-accent) 10%, transparent);
+  --app-mark: color-mix(in srgb, var(--app-accent) 22%, transparent);
+  /* 交互控件轮廓需达到 3:1 非文本对比度；分隔线继续使用更轻的 --app-line。 */
+  --app-control-border: color-mix(in srgb, var(--app-muted) 75%, var(--app-panel));
+  /* 纸面与图谱画布保持中性：配色只表达语义，不把整块内容染成主题色。 */
+  --app-paper-bg: var(--app-panel-2);
+  --app-graph-bg: var(--app-bg);
   --app-node-bg: var(--app-panel);
-  --app-node-border: color-mix(in srgb, var(--app-line) 85%, var(--app-accent) 15%);
+  --app-node-border: color-mix(in srgb, var(--app-line) 82%, var(--app-muted) 18%);
   --app-node-text: var(--app-text);
+  --app-on-accent: #ffffff;
   --app-border: var(--app-line);
   --app-border-soft: var(--app-line-soft);
   --app-faint: var(--app-muted);
@@ -54,8 +62,11 @@ html:root {
   --app-edge-extends: var(--app-accent-2);
   --app-edge-related: var(--app-muted);
   --app-edge-flow: var(--app-ok);
-  --app-shadow: 0 1px 2px color-mix(in srgb, var(--app-text) 8%, transparent),
-    0 8px 28px color-mix(in srgb, var(--app-text) 10%, transparent);
+  --app-shadow: 0 1px 2px color-mix(in srgb, var(--app-text) 7%, transparent),
+    0 6px 18px color-mix(in srgb, var(--app-text) 7%, transparent);
+  --app-shadow-float: 0 18px 56px color-mix(in srgb, var(--app-text) 20%, transparent);
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--app-text) 5%, transparent);
+  --shadow-lg: var(--app-shadow-float);
 
   /* 全局颜色变量别名：旧样式无需改动即可跟随主题 */
   --bg: var(--app-bg);
@@ -71,6 +82,7 @@ html:root {
   --accent: var(--app-accent);
   --accent-2: var(--app-accent-2);
   --accent-soft: var(--app-accent-soft);
+  --on-accent: var(--app-on-accent);
   --mark: var(--app-mark);
   --paper-bg: var(--app-paper-bg);
   --ok: var(--app-ok);
