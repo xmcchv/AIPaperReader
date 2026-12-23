@@ -30,7 +30,7 @@ html[data-theme='dark'] #view-translate { --accent-line: color-mix(in srgb, var(
   font: var(--app-font, 14px)/1.5 var(--font);
   overflow: hidden;
   -webkit-font-smoothing: antialiased; }
-#view-translate button, #view-translate input, #view-translate select { font: inherit; color: inherit; }
+#view-translate button:not(.app-switch button), #view-translate input, #view-translate select { font: inherit; color: inherit; }
 #view-translate .file-chip { display: flex;
   align-items: center;
   gap: 7px;
@@ -546,7 +546,7 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: var(--z-modal, 100);
   padding: 20px; }
 #view-translate .modal[hidden] { display: none; }
 #view-translate .modal-card { width: min(520px, 100%);
@@ -593,26 +593,6 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   background: var(--panel-2); }
 #view-translate .dim { color: var(--ink-3); }
 #view-translate .small { font-size: 11.5px; }
-#view-translate .toasts { position: fixed;
-  right: 24px;
-  bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-  z-index: 200;
-  pointer-events: none; }
-#view-translate .toast { padding: 9px 16px;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 12.5px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
-  animation: toastIn .18s ease-out;
-  max-width: 70vw; }
-#view-translate .toast.err { background: var(--danger); color: var(--app-panel); }
-#view-translate .toast.ok { background: var(--ok); color: var(--app-panel); }
-@keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
 #view-translate .drop-active::after { content: "松开以载入 PDF";
   position: fixed;
   inset: 12px;
@@ -625,7 +605,7 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 300;
+  z-index: var(--z-modal, 100);
   pointer-events: none;
   backdrop-filter: blur(2px); }
 @media (max-width: 860px) {

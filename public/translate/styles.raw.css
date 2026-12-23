@@ -47,7 +47,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input, select { font: inherit; color: inherit; }
+/* 视图切换器沿用 ui.css 的统一规格，不被此处的基础继承规则覆盖 */
+button:not(.app-switch button), input, select { font: inherit; color: inherit; }
 
 ::selection { background: var(--accent-line); }
 
@@ -1002,7 +1003,7 @@ body.hide-zh .card .zh, body.hide-zh .zh-box { display: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: var(--z-modal, 100);
   padding: 20px;
 }
 .modal[hidden] { display: none; }
@@ -1064,31 +1065,7 @@ body.hide-zh .card .zh, body.hide-zh .zh-box { display: none; }
 .dim { color: var(--ink-3); }
 .small { font-size: 11.5px; }
 
-/* toasts */
-.toasts {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-  z-index: 200;
-  pointer-events: none;
-}
-.toast {
-  padding: 9px 16px;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 12.5px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
-  animation: toastIn .18s ease-out;
-  max-width: 70vw;
-}
-.toast.err { background: var(--danger); color: var(--app-panel); }
-.toast.ok { background: var(--ok); color: var(--app-panel); }
-@keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
+/* toasts：统一契约见 ui.css，此处不再单独定义，避免跨视图规格分叉。 */
 
 /* 拖拽 */
 .drop-active::after {
@@ -1104,7 +1081,7 @@ body.hide-zh .card .zh, body.hide-zh .zh-box { display: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 300;
+  z-index: var(--z-modal, 100);
   pointer-events: none;
   backdrop-filter: blur(2px);
 }

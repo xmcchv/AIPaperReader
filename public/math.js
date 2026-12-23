@@ -97,8 +97,37 @@ export function splitTopLevel(tex) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
+/** 中文/全角标点段：模型漏写一个 $ 时，错误配对会把正文吞进公式 */
+const CJK_RUN = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]+/;
+const CJK_ONLY = new RegExp(`^${CJK_RUN.source}$`);
+
 /**
- * 渲染一个公式片段：原样 → 保守修复 → （独立公式）拆成多段逐个渲染。
+ * 当 $...$ 因漏写定界符而跨过中文正文配对时，按中文/全角标点切段：
+ * LaTeX 片段逐个渲染，中文片段按普通文本保留，避免整块公式报错后原文残留。
+ */
+function renderMixedProse(katex, tex, displayMode, renderOne) {
+  if (!CJK_RUN.test(tex)) return null;
+  const chunks = tex.split(new RegExp(`(${CJK_RUN.source})`));
+  if (chunks.length < 3) return null;
+  let rendered = 0;
+  const html = chunks.map((chunk) => {
+    if (!chunk) return '';
+    if (CJK_ONLY.test(chunk)) return escapeHtml(chunk);
+    const candidates = [chunk, chunk.replace(/\\\\/g, '\\'), repairLatex(chunk)];
+    for (const candidate of candidates) {
+      const one = renderOne(candidate);
+      if (one && !one.includes('katex-error')) {
+        rendered += 1;
+        return one;
+      }
+    }
+    return escapeHtml(chunk);
+  }).join('');
+  return rendered ? html : null;
+}
+
+/**
+ * 渲染一个公式片段：原样 → 保守修复 → 跨中文误配对修复 → 宽松降级 → 拆段渲染。
  * 只要有一部分成功，就返回拼接后的 HTML；全部失败返回 null（调用方保留原文）。
  */
 export function renderMathPart(katex, tex, displayMode) {
@@ -129,6 +158,9 @@ export function renderMathPart(katex, tex, displayMode) {
     const fixed = renderOne(repaired);
     if (fixed) return fixed;
   }
+  // 漏写 $ 造成的「公式 + 中文 + 公式」误配对
+  const mixed = renderMixedProse(katex, tex, displayMode, renderOne);
+  if (mixed) return mixed;
   // 严格模式失败时降级：KaTeX 用 throwOnError:false 仍能渲染出可读的公式结构，
   // 比把整段 LaTeX 原样丢给用户强（模型常写出语义怪但可容忍的写法）
   const lenient = (value) => {
@@ -144,7 +176,7 @@ export function renderMathPart(katex, tex, displayMode) {
     }
   };
   const loose = lenient(tex) || (repaired !== tex && lenient(repaired));
-  if (loose) return loose;
+  if (loose && !loose.includes('katex-error')) return loose;
 
   if (!displayMode) return null;
   const chunks = splitTopLevel(tex);
@@ -158,13 +190,25 @@ export function renderMathPart(katex, tex, displayMode) {
 }
 
 /** 把一段文本切成「普通文本 / 公式」片段 */
+/** 模型漏写左定界符时出现「$K_{MM}$、K_{MM}$ 和 $z_M$」，补齐以恢复配对 */
+export function repairMissingOpenDollar(text) {
+  const dollars = text.match(/(?<!\\)\$/g) || [];
+  if (dollars.length % 2 === 0) return text;
+  return text.replace(
+    /([、，；：\s])([\\A-Za-z][\\A-Za-z0-9_{}^]*)\$(?=\s|[，。、；：）)])/g,
+    (_, sep, token) => `${sep}$${token}$`,
+  );
+}
+
 export function splitMath(text) {
+  // 模型偶尔把公式定界符写成 \$...\$（JSON/Markdown 二次转义），先还原
+  const source = repairMissingOpenDollar(String(text ?? '').replace(/\\\$/g, '$'));
   const parts = [];
   let last = 0;
   MATH_SPLIT_RE.lastIndex = 0;
   let match;
-  while ((match = MATH_SPLIT_RE.exec(text))) {
-    if (match.index > last) parts.push({ text: text.slice(last, match.index) });
+  while ((match = MATH_SPLIT_RE.exec(source))) {
+    if (match.index > last) parts.push({ text: source.slice(last, match.index) });
     const raw = match[0];
     const display = raw.startsWith('$$') || raw.startsWith('\\[');
     const body = raw.startsWith('\\(') || raw.startsWith('\\[') || raw.startsWith('$$')
@@ -174,7 +218,7 @@ export function splitMath(text) {
     else parts.push({ math: body, display, raw });
     last = match.index + raw.length;
   }
-  if (last < text.length) parts.push({ text: text.slice(last) });
+  if (last < source.length) parts.push({ text: source.slice(last) });
   return parts;
 }
 

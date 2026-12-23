@@ -268,13 +268,24 @@ function setRootState(name, value) {
 
 /** 向下滚动收缩标签栏让位内容，向上滚动流畅展开（仅 Liquid Glass 生效） */
 function initLiquidScroll() {
+  const root = document.documentElement;
   let lastTop = 0;
   let lastTarget = null;
   let queued = false;
+  let suppressUntil = 0;
+  const setCompact = (compact) => {
+    const next = compact ? 'compact' : null;
+    if (root.dataset.bar === next) return;
+    setRootState('data-bar', next);
+    // 收缩/展开会改变 --topbar-h，进而被动改变滚动容器的 scrollTop；
+    // 短暂忽略这段派生滚动，避免 data-bar 来回翻转造成整页上下抖动。
+    suppressUntil = performance.now() + 160;
+  };
   document.addEventListener(
     'scroll',
     (ev) => {
-      if (document.documentElement.dataset.skin !== 'liquid') return;
+      if (root.dataset.skin !== 'liquid') return;
+      if (performance.now() < suppressUntil) return;
       const target = ev.target;
       const top = target instanceof Element ? target.scrollTop : window.scrollY;
       if (!Number.isFinite(top)) return;
@@ -282,17 +293,19 @@ function initLiquidScroll() {
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
+        if (performance.now() < suppressUntil) return;
         if (target !== lastTarget) {
           lastTarget = target;
           lastTop = Math.max(0, top);
-          if (top > 24) setRootState('data-bar', 'compact');
+          if (top > 32) setCompact(true);
           return;
         }
         const delta = top - lastTop;
-        if (Math.abs(delta) < 3) return;
-        if (delta > 0 && top > 24) setRootState('data-bar', 'compact');
-        else if (delta < 0) setRootState('data-bar', null);
         lastTop = Math.max(0, top);
+        if (Math.abs(delta) < 3) return;
+        // 带回差的阈值，避免顶栏高度变化引起的 scrollTop 回弹反复触发状态翻转
+        if (top > 32) setCompact(true);
+        else if (top < 8) setCompact(false);
       });
     },
     { passive: true, capture: true },

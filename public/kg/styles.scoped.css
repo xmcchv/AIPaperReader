@@ -914,26 +914,9 @@ html[data-theme='light'] .kg-view {
   padding: 12px;
   max-height: 60vh;
   overflow: auto;
-}/* ---------------------------------- Toast -------------------------------- */.kg-view .toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 16px;
-  font-size: 13px;
-  box-shadow: var(--shadow);
-  z-index: 60;
-  max-width: min(620px, calc(100vw - 40px));
-}.kg-view .toast[hidden] {
+}/* ---------------------------------- Toast -------------------------------- */
+/* 统一契约见 ui.css；此处仅保留隐藏态兜底，避免跨视图规格分叉。 */.kg-view .toast[hidden] {
   display: none;
-}.kg-view .toast.error {
-  border-color: var(--danger);
-  color: var(--danger);
-}.kg-view .toast.ok {
-  border-color: var(--ok);
 }/* -------------------------------- 滚动条 -------------------------------- */.kg-view .rail-list::-webkit-scrollbar, .kg-view .detail::-webkit-scrollbar, .kg-view .dialog-body::-webkit-scrollbar, .kg-view .source-text::-webkit-scrollbar {
   width: 9px;
 }.kg-view .rail-list::-webkit-scrollbar-thumb, .kg-view .detail::-webkit-scrollbar-thumb, .kg-view .dialog-body::-webkit-scrollbar-thumb, .kg-view .source-text::-webkit-scrollbar-thumb {

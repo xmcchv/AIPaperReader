@@ -2,9 +2,60 @@
  * 纯文本工具：原文分段、精读 markdown 解析与渲染。
  * 抽成独立模块便于单测（不依赖 DOM）。
  */
+import { splitMath, repairMissingOpenDollar } from './math.js';
 
 export const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/**
+ * 判断一行末尾的公式定界符是否尚未闭合。
+ * 模型常在行内公式中间软换行，renderBlocks 会把两半拆进不同 <li>/<p>，
+ * 使 renderMathIn 在单个文本节点里找不到成对的 $ 而保留 LaTeX 原文。
+ */
+function hasUnclosedMath(line) {
+  let singles = 0;
+  let displayDollar = false;
+  let displayBracket = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '\\') {
+      const next = line[i + 1];
+      if (next === '\\' || next === '$' || next === '(' || next === ')' || next === '[' || next === ']') i += 1;
+      continue;
+    }
+    if (ch === '$') {
+      if (line[i + 1] === '$') {
+        displayDollar = !displayDollar;
+        i += 1;
+      } else if (!displayDollar) singles += 1;
+    } else if (ch === '[' && line[i - 1] === '\\') {
+      displayBracket = true;
+    } else if (ch === ']' && line[i - 1] === '\\') {
+      displayBracket = false;
+    }
+  }
+  return singles % 2 === 1 || displayDollar || displayBracket;
+}
+
+/** 把被软换行切断的公式重新拼回同一行，再交给 markdown 分块 */
+export function normalizeMathLines(text) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n').map(repairMissingOpenDollar);
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i];
+    // 软换行最多跨两行；遇到新的列表项/标题/块级公式就停，避免把整段正文粘成一行
+    let merges = 0;
+    while (merges < 2 && i + 1 < lines.length && hasUnclosedMath(line)) {
+      const next = lines[i + 1];
+      if (/^\s*(?:[-*•]|\d+[.)]|#{1,6}\s|\$\$)/.test(next)) break;
+      i += 1;
+      merges += 1;
+      line += (line.endsWith('$$') || line.endsWith('\\[') ? '\n' : ' ') + next;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
 
 /**
  * 极简内联 markdown：**粗体**、*斜体*、`code`。
@@ -13,7 +64,6 @@ export const escapeHtml = (s) =>
  * 策略：先把行内 code、转义星号、算法名星号换成占位符，再处理粗体/斜体，最后还原。
  */
 export function inlineMd(text) {
-  const escaped = escapeHtml(String(text ?? ''));
   const holds = [];
   const hold = (html) => {
     const key = `\u0000${holds.length}\u0000`;
@@ -21,7 +71,11 @@ export function inlineMd(text) {
     return key;
   };
 
-  let out = escaped.replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`));
+  // 公式整体占位：避免 escapeHtml 把 < > & 转成实体后 KaTeX 解析失败，
+  // 也避免星号（如 x^*）被误当成斜体标记
+  const raw = String(text ?? '');
+  const guarded = splitMath(raw).map((part) => (part.math ? hold(part.raw) : part.text)).join('');
+  let out = escapeHtml(guarded).replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`));
   // 转义的 \* 是字面星号
   out = out.replace(/\\\*/g, () => hold('*'));
   // 算法名 + 粗体结束连写：RRT*** = RRT* + **（后接标点或行尾）
@@ -38,9 +92,16 @@ export function inlineMd(text) {
 /**
  * 把回答里的来源标记转成角标 HTML。输入是已渲染的 HTML 字符串。
  * 模型可能输出英文 [] 或中文【】，两种都认；网络来源加 .web 类。
+ * 服务商托管联网工具会在 [网络] 后追加 [3+L16-L19] 这类「结果序号 + 行号区间」，
+ * 合并为一个角标展示，原始出处保留在 title 提示里。
  */
 export function markAskCitations(html) {
-  return String(html || '').replace(
+  const source = String(html || '').replace(
+    /((?:\[|【)网络(?:\]|】))?\s*\[(\d+)[+/]L(\d+)(?:-L?(\d+))?\]/g,
+    (_, __, idx, from, to) =>
+      `<span class="ask-cite web" title="联网检索结果 #${idx}（第 ${from}${to ? `–${to}` : ''} 行）">网络</span>`,
+  );
+  return source.replace(
     /(?:\[|【)(§[^\]【】\[]{1,24}|原文段落[^\]【】\[]{0,12}|选中片段|网络)(?:\]|】)/g,
     (whole, label) =>
       `<span class="ask-cite${label === '网络' ? ' web' : ''}" title="来源：${escapeHtml(label)}">${escapeHtml(label)}</span>`,
@@ -170,6 +231,7 @@ export function parseReading(md) {
 
 /** section 的若干行 → HTML（段落 / 有序列表 / 无序列表） */
 export function renderBlocks(lines) {
+  const srcLines = normalizeMathLines(Array.isArray(lines) ? lines.join('\n') : String(lines || '')).split('\n');
   const out = [];
   let list = [];
   let para = [];
@@ -194,7 +256,7 @@ export function renderBlocks(lines) {
 
   let inFence = false;
   let fence = [];
-  for (const rawLine of lines) {
+  for (const rawLine of srcLines) {
     const line = rawLine.trimEnd();
     if (/^\s*```/.test(line)) {
       flushPara();

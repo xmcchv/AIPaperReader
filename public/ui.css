@@ -76,6 +76,11 @@ body {
 }
 
 .app-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-sm, 28px);
+  line-height: 1;
   color: var(--text-dim);
   opacity: 1;
   font-size: 12.5px;
@@ -1659,4 +1664,90 @@ html[data-theme='dark'] .kg-view .node rect {
   .app-topbar-brand-kg .graph-switch {
     max-width: 128px;
   }
+}
+
+/* =============================== Toast 统一契约 =============================== */
+/* 翻译 / 精读 / 知识图谱三视图共用：底部居中、单一样式规格、统一层级令牌。
+   状态不只靠红/绿底色：语义文字色 + 浅色底 + 符号前缀；三种 skin 下均为不透明表面。
+   独立知识图谱页（public/kg/index.html）的等价契约见 public/kg/styles.css。 */
+
+.toasts,
+#toast,
+#kg-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  pointer-events: none;
+  max-width: min(620px, calc(100vw - 40px));
+}
+
+.toasts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.toast {
+  position: relative;
+  min-width: 120px;
+  max-width: min(620px, calc(100vw - 40px));
+  padding: 9px 16px;
+  border: 1px solid var(--app-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--app-panel);
+  color: var(--app-text);
+  box-shadow: var(--overlay-shadow);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  animation: toastFade 0.18s var(--ease);
+}
+
+.toasts .toast {
+  animation: toastRise 0.18s var(--ease);
+}
+
+@keyframes toastFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes toastRise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.toast[hidden] {
+  display: none;
+}
+
+.toast.error,
+.toast.err {
+  color: var(--app-danger);
+  border-color: color-mix(in srgb, var(--app-danger) 45%, var(--app-panel));
+  background: color-mix(in srgb, var(--app-danger) 8%, var(--app-panel));
+}
+
+.toast.error::before,
+.toast.err::before {
+  content: "!";
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 700;
+}
+
+.toast.ok {
+  color: var(--app-ok);
+  border-color: color-mix(in srgb, var(--app-ok) 45%, var(--app-panel));
+  background: color-mix(in srgb, var(--app-ok) 8%, var(--app-panel));
+}
+
+.toast.ok::before {
+  content: "✓";
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 700;
 }

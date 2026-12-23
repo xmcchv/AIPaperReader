@@ -37,6 +37,11 @@ const DOC_ICON = `
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>
   </svg>`;
 
+const READ_ICON = `
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 6.5C10.2 5 7.8 4.4 4 4.5v13c3.8-.1 6.2.5 8 2 1.8-1.5 4.2-2.1 8-2v-13c-3.8-.1-6.2.5-8 2z"/><path d="M12 6.5v13"/><path d="M6.5 8.5h2.5M6.5 11.5h2.5M15 8.5h2.5M15 11.5h2.5"/>
+  </svg>`;
+
 const MOON_ICON = `
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
     <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
@@ -51,7 +56,7 @@ const GEAR_ICON = `
 /** 品牌名与图标沿用各视图原有内容，只统一样式与结构 */
 const BRANDS = {
   translate: { icon: DOC_ICON, name: 'PaperTrans', sub: '论文对照翻译' },
-  paper: { mark: '◈', name: 'PaperLens', sub: '原文 · 精读 · 交互图解' },
+  paper: { icon: READ_ICON, name: 'PaperLens', sub: '原文 · 精读 · 交互图解' },
 };
 
 const handlers = new Map();

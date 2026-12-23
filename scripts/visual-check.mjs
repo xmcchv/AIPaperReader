@@ -249,6 +249,7 @@ try {
     await new Promise(r => setTimeout(r, 200));
     const paperActiveBefore = document.querySelector('#historyList .hitem.active')?.dataset.id || '';
     const items = [...document.querySelectorAll('#historyList .hitem')];
+    if (items.length < 2) return JSON.stringify({ skip: true, viewAfter: document.body.dataset.view });
     const target = items.find(x => x.dataset.id !== paperActiveBefore);
     const tid = target?.dataset.id;
     target?.click();
@@ -262,7 +263,7 @@ try {
     });
   })()`));
   assert('精读页点击不跳翻译页', independent.viewAfter === 'paper', JSON.stringify(independent));
-  assert('精读页选中态独立更新', independent.paperIdAfter === independent.tid && independent.activeAfter === independent.tid, JSON.stringify(independent));
+  assert('精读页选中态独立更新', independent.skip || (independent.paperIdAfter === independent.tid && independent.activeAfter === independent.tid), JSON.stringify(independent));
 
   // 10. 三视图切换选中态 + 右侧译文栏开关
   const navUi = JSON.parse(await evaluate(`(async () => {
@@ -307,6 +308,175 @@ try {
   assert('翻译页两个按钮样式一致', pairEqual(toggles.t), JSON.stringify(toggles.t));
   assert('精读页两个按钮样式一致', pairEqual(toggles.p), JSON.stringify(toggles.p));
   assert('两页视图切换边框一致', JSON.stringify(toggles.tSwitch) === JSON.stringify(toggles.pSwitch), JSON.stringify({ t: toggles.tSwitch, p: toggles.pSwitch }));
+
+  // 11. Toast 统一契约、层级令牌与圆角单源
+  const contract = JSON.parse(await evaluate(`(() => {
+    const root = document.documentElement;
+    const cs = (el) => getComputedStyle(el);
+    const visual = (el) => {
+      const s = cs(el);
+      return { radius: s.borderRadius, bg: s.backgroundColor, color: s.color, border: s.borderColor,
+        shadow: s.boxShadow, font: s.fontSize, minWidth: s.minWidth };
+    };
+    const anchor = (el) => {
+      const s = cs(el);
+      return { position: s.position, bottom: s.bottom, z: s.zIndex, pointerEvents: s.pointerEvents };
+    };
+    const paperToast = document.getElementById('toast');
+    const kgToast = document.getElementById('kg-toast');
+    const toastsBox = document.getElementById('toasts');
+    const translateToast = document.createElement('div');
+    translateToast.className = 'toast';
+    toastsBox.appendChild(translateToast);
+    const paperSpec = visual(paperToast);
+    const translateSpec = visual(translateToast);
+    const kgSpec = visual(kgToast);
+    const anchorSpecs = [anchor(paperToast), anchor(kgToast), anchor(toastsBox)];
+
+    translateToast.className = 'toast error';
+    const errBefore = getComputedStyle(translateToast, '::before').content;
+    const errColor = cs(translateToast).color;
+    const errBg = cs(translateToast).backgroundColor;
+    translateToast.className = 'toast err';
+    const errAliasBefore = getComputedStyle(translateToast, '::before').content;
+    translateToast.className = 'toast ok';
+    const okBefore = getComputedStyle(translateToast, '::before').content;
+    const okColor = cs(translateToast).color;
+    translateToast.remove();
+
+    const beforeRadius = cs(root).getPropertyValue('--radius').trim();
+    root.style.setProperty('--app-radius', '20px');
+    const afterRadius = cs(root).getPropertyValue('--radius').trim();
+    root.style.removeProperty('--app-radius');
+
+    const zTokens = ['--z-sticky', '--z-modal', '--z-toast'].map((n) => cs(root).getPropertyValue(n).trim());
+    const topbarZ = cs(document.querySelector('.app-topbar')).zIndex;
+    return JSON.stringify({ paperSpec, translateSpec, kgSpec, anchorSpecs,
+      errBefore, errAliasBefore, okBefore, errColor, errBg, okColor,
+      beforeRadius, afterRadius, zTokens, topbarZ });
+  })()`));
+  const sameVisual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  assert('三视图 Toast 视觉规格统一', sameVisual(contract.paperSpec, contract.translateSpec) && sameVisual(contract.paperSpec, contract.kgSpec), JSON.stringify(contract));
+  assert('三处 Toast 定位与层级一致', contract.anchorSpecs.every((x) => x.position === 'fixed' && x.bottom === '24px' && x.z === contract.zTokens[2] && x.pointerEvents === 'none'), JSON.stringify(contract.anchorSpecs));
+  assert('Toast 状态含图标与语义色', [contract.errBefore, contract.errAliasBefore, contract.okBefore].every((x) => x && x !== 'none') && contract.errColor !== contract.okColor && contract.errColor !== contract.paperSpec.color, JSON.stringify(contract));
+  assert('层级令牌生效且递增', contract.zTokens.every(Boolean) && Number(contract.zTokens[0]) < Number(contract.zTokens[1]) && Number(contract.zTokens[1]) < Number(contract.zTokens[2]) && contract.topbarZ === contract.zTokens[0], JSON.stringify({ zTokens: contract.zTokens, topbarZ: contract.topbarZ }));
+  assert('圆角单源令牌生效', contract.beforeRadius === '12px' && contract.afterRadius === '20px', JSON.stringify({ before: contract.beforeRadius, after: contract.afterRadius }));
+
+  // 12. 顶栏品牌与三视图切换器一致性
+  const topbar = JSON.parse(await evaluate(`(async () => {
+    const cs = (el) => getComputedStyle(el);
+    const accent = cs(document.documentElement).getPropertyValue('--accent').trim();
+    const out = { accent, views: {} };
+    for (const view of ['translate', 'paper', 'kg']) {
+      window.paperlens.setView(view);
+      await new Promise(r => requestAnimationFrame(r));
+      const root = document.getElementById('view-' + view);
+      const sw = root.querySelector('.app-switch');
+      const r = sw.getBoundingClientRect();
+      const btns = [...sw.querySelectorAll('button')].map((b) => {
+        const br = b.getBoundingClientRect();
+        return { active: b.classList.contains('active'), color: cs(b).color,
+          w: Math.round(br.width), h: Math.round(br.height) };
+      });
+      const svg = root.querySelector('.app-topbar-brand > svg');
+      const strong = root.querySelector('.app-topbar-title strong');
+      const small = root.querySelector('.app-topbar-title small');
+      out.views[view] = {
+        sw: { w: Math.round(r.width), h: Math.round(r.height) },
+        btns,
+        strongColor: strong ? cs(strong).color : null,
+        smallColor: small ? cs(small).color : null,
+        svg: svg ? { w: svg.getAttribute('width'), h: svg.getAttribute('height'),
+          viewBox: svg.getAttribute('viewBox'), box: [Math.round(svg.getBoundingClientRect().width), Math.round(svg.getBoundingClientRect().height)] } : null,
+      };
+    }
+    return JSON.stringify(out);
+  })()`));
+  const v = topbar.views;
+  assert('翻译与精读品牌文字颜色一致', v.translate.strongColor && v.translate.strongColor === v.paper.strongColor && v.translate.smallColor === v.paper.smallColor, JSON.stringify({ t: v.translate, p: v.paper }));
+  assert('翻译与精读品牌图标为同规格 SVG', v.translate.svg && v.paper.svg && v.translate.svg.viewBox === v.paper.svg.viewBox && v.translate.svg.w === v.paper.svg.w && v.translate.svg.h === v.paper.svg.h && v.translate.svg.box[0] === v.translate.svg.box[1] && v.paper.svg.box[0] === v.paper.svg.box[1], JSON.stringify({ t: v.translate.svg, p: v.paper.svg }));
+  const swSizes = ['translate', 'paper', 'kg'].map((k) => `${v[k].sw.w}x${v[k].sw.h}`);
+  const btnSizes = ['translate', 'paper', 'kg'].map((k) => v[k].btns.map((b) => `${b.w}x${b.h}`).join(','));
+  assert('三视图 app-switch 尺寸一致', new Set(swSizes).size === 1 && new Set(btnSizes).size === 1, JSON.stringify({ swSizes, btnSizes }));
+  const activeColors = ['translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => b.active)?.color);
+  const inactiveColors = ['translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => !b.active)?.color);
+  assert('三视图选中按钮文字变色', activeColors.every(Boolean) && new Set(activeColors).size === 1 && activeColors[0] !== inactiveColors[0], JSON.stringify({ activeColors, inactiveColors }));
+
+  // 13. 精读 / 追问公式容错与联网引用角标
+  const math = JSON.parse(await evaluate(`(async () => {
+    const { renderMathIn } = await import('/math.js');
+    const { renderBlocks, markAskCitations } = await import('/text.js');
+    const reading = [
+      '## 可通行性初评',
+      '- 测试集由均匀网格点 G 生成；对每个测试位置用 KNN/逆距离加权插值局部曲率和梯度，组成 $X_=',
+      '(x_y,\\\\kappa_g, g_s)$ 再送入 SGP 预测高程均值和方差；预测涉及 $K_{MM}$、K_{MM}$ 和 $z_M$ 等核矩阵/诱导点目标值。',
+      '- 对每个测试点，用 SGP 输出的曲率 $\\\\kappa_s$、局部高度梯度 $g_s$ 和坡度 $\\\\nabla f_s$ 加权组合成初步可通行性分数，权重满足',
+      '$$w_\\\\kappa + w_g + w_{grad} = 1$$',
+    ];
+    const ask = [
+      '预测分布给出「均值 $\\\\mu$ 和方差 $\\\\sigma_a^2$」；若 $x < y$ 且 $A \\\\& B$，可直接比较 [网络][5+L32-L38]。',
+      '3. 预测：$E[y_J=K(X,X_\\\\text{ind})]\\\\alpha, \\\\operatorname{Var}[y_J=$',
+      'α, Ω 可离线保存 [网络][4+L2-L8]。',
+      '1. 选诱导点：从训练数据中选 M 个代表点，或作为变分参数优化 [网络][3+L16-L19]。',
+    ];
+    const div = document.createElement('div');
+    div.innerHTML = markAskCitations(renderBlocks([...reading, ...ask]));
+    document.body.appendChild(div);
+    await renderMathIn(div);
+    const out = {
+      katex: div.querySelectorAll('.katex').length,
+      errors: div.querySelectorAll('.katex-error').length,
+      rawDollars: div.textContent.split('$').length - 1,
+      badges: [...div.querySelectorAll('.ask-cite.web')].map((b) => b.title),
+      residualRefs: (div.textContent.match(/\\[\\d\\+L/g) || []).length,
+      hasDoubleEscapedLt: div.innerHTML.includes('&amp;lt;'),
+    };
+    div.remove();
+    return JSON.stringify(out);
+  })()`));
+  assert('精读与追问断行/漏写公式均渲染', math.katex >= 12 && math.rawDollars === 0 && math.errors === 0, JSON.stringify(math));
+  assert('公式内比较符不被转义破坏', !math.hasDoubleEscapedLt, JSON.stringify(math));
+  assert('联网检索行号角标已归并且保留出处', math.badges.length === 3 && math.residualRefs === 0 && math.badges.some((t) => t.includes('#3') && t.includes('16–19')), JSON.stringify(math));
+
+  // 14. 追问区发送按钮居中与头部内边距
+  const askDock = JSON.parse(await evaluate(`(() => {
+    const form = document.querySelector('.ask-form');
+    const ta = form.querySelector('textarea');
+    const btn = form.querySelector('button');
+    const tr = ta.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    return JSON.stringify({
+      align: getComputedStyle(form).alignItems,
+      centerDelta: Math.abs((tr.top + tr.bottom) / 2 - (br.top + br.bottom) / 2),
+      headPaddingTop: getComputedStyle(document.querySelector('.ask-head')).paddingTop,
+    });
+  })()`));
+  assert('追问发送按钮与输入框垂直居中', askDock.align === 'center' && askDock.centerDelta < 1, JSON.stringify(askDock));
+  assert('追问头部 padding-top 为 0', askDock.headPaddingTop === '0px', JSON.stringify(askDock));
+
+  // 15. 液态玻璃滚动收缩栏不得来回翻转（避免整页上下抖动）
+  const liquidBar = JSON.parse(await evaluate(`(async () => {
+    const root = document.documentElement;
+    const beforeSkin = root.dataset.skin || 'default';
+    const beforeBar = root.dataset.bar || null;
+    root.dataset.skin = 'liquid';
+    const box = document.createElement('div');
+    box.style.cssText = 'height:40px;overflow:auto;position:fixed;left:-9999px;top:0;width:100px';
+    box.innerHTML = '<div style="height:400px"></div>';
+    document.body.appendChild(box);
+    const changes = [];
+    const mo = new MutationObserver(() => changes.push(root.dataset.bar || null));
+    mo.observe(root, { attributes: true, attributeFilter: ['data-bar'] });
+    box.scrollTop = 60;
+    await new Promise(r => setTimeout(r, 320));
+    const after = root.dataset.bar || null;
+    mo.disconnect();
+    box.remove();
+    root.dataset.skin = beforeSkin;
+    if (beforeBar) root.dataset.bar = beforeBar; else root.removeAttribute('data-bar');
+    return JSON.stringify({ after, changes });
+  })()`));
+  assert('液态玻璃收缩栏无来回翻转', liquidBar.after === 'compact' && liquidBar.changes.length <= 1, JSON.stringify(liquidBar));
 
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {

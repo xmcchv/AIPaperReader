@@ -717,6 +717,7 @@ body.pane-resizing .pane {
   align-items: center;
   justify-content: space-between;
   padding: 7px 12px;
+  padding-top: 0;
   font-size: 11.5px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -798,6 +799,7 @@ body.pane-resizing .pane {
 
 .ask-form {
   display: flex;
+  align-items: center;
   gap: 8px;
   padding: 8px 12px 12px;
 }
@@ -1605,22 +1607,7 @@ body.pane-resizing .pane {
 }
 
 /* ---------------------------------- Toast --------------------------------- */
-
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--text);
-  padding: 9px 16px;
-  border-radius: 999px;
-  box-shadow: var(--shadow);
-  font-size: 13px;
-  z-index: 100;
-  animation: rise 0.2s var(--ease);
-}
+/* 三套 Toast 的统一样式契约见 ui.css；此处不再单独定义，避免跨视图规格分叉。 */
 
 /* -------------------------------- 图解全屏 -------------------------------- */
 

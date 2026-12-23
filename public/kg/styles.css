@@ -1376,33 +1376,58 @@ mark {
 }
 
 /* ---------------------------------- Toast -------------------------------- */
+/* 与 ui.css 的 Toast 统一契约保持一致；独立页无 tokens.css 时走 fallback。 */
 
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 26px;
+  bottom: 24px;
   transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 16px;
-  font-size: 13px;
-  box-shadow: var(--shadow);
-  z-index: 60;
+  min-width: 120px;
   max-width: min(620px, calc(100vw - 40px));
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  z-index: var(--z-toast, 300);
+  pointer-events: none;
 }
 
 .toast[hidden] {
   display: none;
 }
 
-.toast.error {
-  border-color: var(--danger);
+.toast.error,
+.toast.err {
   color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+}
+
+.toast.error::before,
+.toast.err::before {
+  content: "!";
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 700;
 }
 
 .toast.ok {
-  border-color: var(--ok);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--panel));
+  background: color-mix(in srgb, var(--ok) 8%, var(--panel));
+}
+
+.toast.ok::before {
+  content: "✓";
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 700;
 }
 
 /* -------------------------------- 滚动条 -------------------------------- */
