@@ -1751,3 +1751,49 @@ html[data-theme='dark'] .kg-view .node rect {
   margin-right: 8px;
   font-weight: 700;
 }
+
+/* 提示词自定义：折叠区内的滚动表单，消费既有语义令牌 */
+.prompt-config-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.prompt-config-head .hint {
+  margin: 0;
+  flex: 1;
+}
+
+.prompt-config-head .btn {
+  flex: 0 0 auto;
+}
+
+.prompt-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.prompt-field {
+  flex: 0 0 auto;
+}
+
+.prompt-field .hint {
+  font-size: 11px;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.prompt-field input[type='number'] {
+  max-width: 160px;
+}
+
+.prompt-field select {
+  max-width: 340px;
+  font: inherit;
+}

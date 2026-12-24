@@ -1115,6 +1115,7 @@ body.pane-resizing .pane {
 }
 
 .field input,
+.field select,
 .field textarea {
   background: var(--bg-soft);
   border: 1px solid var(--line);
@@ -1132,6 +1133,7 @@ body.pane-resizing .pane {
 }
 
 .field input:focus,
+.field select:focus,
 .field textarea:focus {
   outline: none;
   border-color: var(--accent);

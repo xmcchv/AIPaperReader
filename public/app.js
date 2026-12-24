@@ -2051,6 +2051,76 @@ function fillSettings() {
   $$('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === cfg.provider));
   updateModelOptions();
   updateSettingsTip();
+  renderPromptFields();
+  fillPrompts();
+}
+
+/** 按服务端下发的字段元信息构建提示词编辑区（只重建一次） */
+function renderPromptFields() {
+  const host = $('#prompt-fields');
+  if (!host) return;
+  const fields = Array.isArray(state.config?.prompt_fields) ? state.config.prompt_fields : [];
+  if (fields.length && host.dataset.count === String(fields.length)) return;
+  host.textContent = '';
+  host.dataset.count = String(fields.length);
+  for (const field of fields) {
+    const label = document.createElement('label');
+    label.className = 'field prompt-field';
+    const name = document.createElement('span');
+    name.textContent = field.label;
+    label.appendChild(name);
+    let input;
+    if (field.type === 'select') {
+      input = document.createElement('select');
+      for (const opt of field.options || []) {
+        const option = document.createElement('option');
+        option.value = opt.value;
+        option.textContent = opt.label;
+        input.appendChild(option);
+      }
+    } else if (field.type === 'number') {
+      input = document.createElement('input');
+      input.type = 'number';
+      input.min = String(field.min ?? 0);
+      input.max = String(field.max ?? 200000);
+      input.step = '1000';
+    } else {
+      input = document.createElement('textarea');
+      input.rows = field.rows || 3;
+      input.spellcheck = false;
+    }
+    input.dataset.promptKey = field.key;
+    label.appendChild(input);
+    if (field.hint) {
+      const hint = document.createElement('span');
+      hint.className = 'hint';
+      hint.textContent = field.hint;
+      label.appendChild(hint);
+    }
+    host.appendChild(label);
+  }
+}
+
+function fillPrompts() {
+  const prompts = state.config?.prompts || {};
+  $$('#prompt-fields [data-prompt-key]').forEach((el) => {
+    const value = prompts[el.dataset.promptKey];
+    el.value = value ?? '';
+  });
+}
+
+function collectPrompts() {
+  const out = {};
+  $$('#prompt-fields [data-prompt-key]').forEach((el) => {
+    if (el.tagName === 'SELECT') {
+      out[el.dataset.promptKey] = el.value;
+      return;
+    }
+    const raw = el.value.trim();
+    if (!raw) return;
+    out[el.dataset.promptKey] = el.type === 'number' ? Number(raw) : el.value;
+  });
+  return out;
 }
 
 function applyBadge() {
@@ -2643,6 +2713,7 @@ function bindEvents() {
       temperature: $('#cfg-temp').value,
       extra_body: $('#cfg-extra').value.trim(),
       passphrase: $('#cfg-pass').value,
+      prompts: collectPrompts(),
     };
     const ok = $('#settings-ok');
     const err = $('#settings-error');
@@ -2668,6 +2739,21 @@ function bindEvents() {
       err.textContent = `保存失败：${e.message}`;
       err.hidden = false;
       ok.hidden = true;
+    }
+  };
+
+  $('#btn-reset-prompts').onclick = async () => {
+    try {
+      const res = await postJson('/api/config', { reset_prompts: true });
+      if (res?.ok === false) {
+        toast(res.error || '恢复默认失败');
+        return;
+      }
+      state.config = res.config;
+      fillSettings();
+      toast('已恢复默认提示词');
+    } catch (err) {
+      toast(`恢复默认失败：${err.message}`);
     }
   };
 

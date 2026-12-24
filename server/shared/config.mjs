@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decryptSecret, encryptSecret } from './secret.mjs';
+import { DEFAULT_PROMPTS, PROMPT_FIELDS, normalizePrompts, setPrompts } from '../prompts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -99,6 +100,8 @@ export const DEFAULT_CONFIG = {
   vision_model: '',
   vision_base_url: '',
   vision_api_key: '',
+  /** 精读等提示词自定义：只保存与默认不同的字段，空对象表示全部默认 */
+  prompts: {},
   /**
    * 翻译引擎：provider + 每个服务商各自一份配置。
    * apiKey 与上面同规则加密（api_key_enc），免费引擎不需要 Key。
@@ -345,6 +348,8 @@ export function loadConfig() {
   }
   delete cfg.api_key_enc;
   delete cfg.vision_api_key_enc;
+  cfg.prompts = normalizePrompts(file?.prompts || base?.prompts || {});
+  setPrompts(cfg.prompts);
   cfg.provider = String(cfg.provider || DEFAULT_CONFIG.provider).trim();
 
   // 地址和服务商对不上时以地址为准（改地址忘了换 provider 是最常见的配置错误）
@@ -423,6 +428,9 @@ export function publicConfig() {
     max_tokens: cfg.max_tokens,
     temperature: cfg.temperature,
     extra_body: cfg.extra_body,
+    prompts: { ...DEFAULT_PROMPTS, ...normalizePrompts(cfg.prompts || {}) },
+    prompts_custom: normalizePrompts(cfg.prompts || {}),
+    prompt_fields: PROMPT_FIELDS,
     vision_model: cfg.vision_model,
     vision_base_url: cfg.vision_base_url,
     has_key: Boolean(cfg.api_key),
@@ -600,8 +608,23 @@ export function saveConfig(patch = {}) {
     delete next.translate;
   }
 
+  // 提示词自定义：patch.prompts 部分覆盖；reset_prompts 一键恢复全部默认
+  if (patch.reset_prompts === true) {
+    delete next.prompts;
+    setPrompts({});
+  } else if (patch.prompts && typeof patch.prompts === 'object') {
+    // 只落盘与默认不同的字段，避免未改动项被旧默认值锁死
+    const merged = normalizePrompts({ ...(file?.prompts || {}), ...patch.prompts });
+    next.prompts = Object.fromEntries(Object.entries(merged).filter(([k, v]) => v !== DEFAULT_PROMPTS[k]));
+    setPrompts(next.prompts);
+  } else {
+    next.prompts = normalizePrompts(file?.prompts || {});
+    setPrompts(next.prompts);
+  }
+
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
   const toWrite = { ...next, config_version: CONFIG_VERSION };
+  if (toWrite.prompts && !Object.keys(toWrite.prompts).length) delete toWrite.prompts;
   // 运行时字段不落盘
   for (const key of [
     'locked',

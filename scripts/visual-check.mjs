@@ -29,7 +29,7 @@ function assert(name, ok, detail = '') {
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server', 'index.mjs')], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT) },
+  env: { ...process.env, PORT: String(PORT), PAPERLENS_CONFIG: path.join(profile, 'config.json') },
   stdio: 'ignore',
 });
 const chrome = spawn(CHROME, [
@@ -477,6 +477,50 @@ try {
     return JSON.stringify({ after, changes });
   })()`));
   assert('液态玻璃收缩栏无来回翻转', liquidBar.after === 'compact' && liquidBar.changes.length <= 1, JSON.stringify(liquidBar));
+
+  // 16. 提示词自定义与恢复默认（配置已隔离在临时目录）
+  const prompts = JSON.parse(await evaluate(`(async () => {
+    const { openUnifiedSettings } = await import('/appearance.js');
+    openUnifiedSettings('ai');
+    const dialog = document.getElementById('unified-settings');
+    const fields = [...document.querySelectorAll('#prompt-fields [data-prompt-key]')];
+    const before = Object.fromEntries(fields.map(el => [el.dataset.promptKey, el.value]));
+    const scopeEl = fields.find(el => el.dataset.promptKey === 'paper_scope');
+    const modeEl = fields.find(el => el.dataset.promptKey === 'overflow_mode');
+    const beforeScope = scopeEl.value;
+    const beforeMode = modeEl.value;
+    fields.find(el => el.dataset.promptKey === 'reading_system').value = '自定义测试提示词';
+    scopeEl.value = 'all';
+    modeEl.value = 'sample';
+    document.getElementById('btn-save-config').click();
+    await new Promise(r => setTimeout(r, 400));
+    const cfg1 = await fetch('/api/config').then(r => r.json());
+    document.getElementById('btn-reset-prompts').click();
+    await new Promise(r => setTimeout(r, 400));
+    const cfg2 = await fetch('/api/config').then(r => r.json());
+    const after = Object.fromEntries([...document.querySelectorAll('#prompt-fields [data-prompt-key]')]
+      .map(el => [el.dataset.promptKey, el.value]));
+    dialog.close();
+    return JSON.stringify({
+      fieldCount: fields.length,
+      saved: cfg1.config.prompts.reading_system,
+      customCount: Object.keys(cfg1.config.prompts_custom || {}).length,
+      savedScope: cfg1.config.prompts.paper_scope,
+      savedMode: cfg1.config.prompts.overflow_mode,
+      savedLimit: cfg1.config.prompts.trim_limit,
+      reset: cfg2.config.prompts.reading_system,
+      resetCustomCount: Object.keys(cfg2.config.prompts_custom || {}).length,
+      resetScope: cfg2.config.prompts.paper_scope,
+      resetMode: cfg2.config.prompts.overflow_mode,
+      synced: after.reading_system === before.reading_system,
+      selectSynced: after.paper_scope === beforeScope && after.overflow_mode === beforeMode,
+    });
+  })()`));
+  assert('提示词自定义与恢复默认可用', prompts.fieldCount === 16 && prompts.saved === '自定义测试提示词'
+    && prompts.customCount === 3 && prompts.savedScope === 'all' && prompts.savedMode === 'sample'
+    && prompts.savedLimit === 160000 && prompts.reset.startsWith('你是一位顶级论文精读导师')
+    && prompts.resetCustomCount === 0 && prompts.resetScope === 'through_conclusion'
+    && prompts.resetMode === 'continuous' && prompts.synced && prompts.selectSynced, JSON.stringify(prompts));
 
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {

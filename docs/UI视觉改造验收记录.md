@@ -144,3 +144,25 @@
 | 液态玻璃防抖 | `public/appearance.js` 的 `initLiquidScroll` 增加 `data-bar` 状态去重、切换后 160ms 抑制派生滚动与带回差阈值（>32px 收缩 / <8px 展开），切断顶栏高度变化引起的滚动状态来回翻转。 |
 
 验证：`npm run check` 通过；`npm run check:visual` **38 项全部通过**（新增公式容错、联网引用归并、追问区居中与头部内边距、液态玻璃收缩栏无来回翻转共 6 项断言）。版本推进至 2.2.7，产物 `release/PaperLens 2.2.7.exe`。
+
+## 9. 提示词自定义配置（2026-12-23）
+
+| 项目 | 改动 |
+| --- | --- |
+| 提示词集中可配置 | `server/prompts.mjs` 导出 `DEFAULT_PROMPTS`、`PROMPT_FIELDS`、`normalizePrompts`、`setPrompts` / `getPrompts`；精读、结构化抽取、目录整理、追问、报告摘要的全部 System/User 提示词与三个正文长度上限均支持 `{{占位符}}` 模板与运行时覆盖。默认输出与改造前逐字一致。 |
+| 持久化与恢复默认 | `server/shared/config.mjs` 在 `~/.paperlens/config.json` 中仅保存与默认不同的 `prompts` 字段；`GET /api/config` 下发字段元信息与当前生效提示词；`POST /api/config` 支持 `prompts` 部分覆盖与 `reset_prompts: true` 一键恢复默认（同时同步运行时 `setPrompts`）。 |
+| 设置页界面 | 统一设置页「精读 AI 配置」标签新增折叠区「提示词自定义」，含 14 项编辑框、占位符提示与「恢复默认」按钮；`public/ui.css` 补充滚动表单样式，消费既有语义令牌。 |
+| 测试隔离 | `scripts/visual-check.mjs` 为测试服务指定独立 `PAPERLENS_CONFIG`，避免回归断言写入用户真实配置；新增「提示词自定义与恢复默认可用」断言。 |
+
+验证：`npm run check` 通过；`npm run check:visual` **39 项全部通过**。设置页截图抽查布局正常。
+
+## 10. 精读正文范围与连续全文输入（2026-12-23）
+
+| 项目 | 改动 |
+| --- | --- |
+| 结论边界裁剪 | `server/prompts.mjs` 新增 `cutToConclusion(text)`：识别中英文结论标题（含节号/罗马数字/markdown 前缀，出现在全文 30% 之后），裁到其后的 `References / Bibliography / 参考文献 / Appendix / 附录 / Supplementary / Acknowledgments / 致谢` 标题之前；无标题参考段以连续 3 条参考文献格式兜底；找不到结论但有尾部标题时裁到第一个尾部标题前；两者皆无则保留全文。仅作用于送模型文本，不改 `paper.text` 与 PDF 原文，段落锚点与追问定位不受影响。 |
+| 连续全文策略 | `preparePaperBody()` / `applyLimit()` 取代等距 8 段采样为默认策略：边界内连续完整输入，无节选标记；默认上限 `trim_limit` 与 `structure_trim_limit` 由 48000 / 40000 提高到 160000，`summary_trim_limit` 保持 6000 且继续等距采样用于事实核对。超限时连续保留开头至上限并在尾部显式标注，同时 `server/index.mjs` 通过 SSE `notice` 提示用户调大上限或切换长上下文模型；可选 `overflow_mode: 'sample'` 恢复旧等距节选行为。 |
+| 设置页暴露 | `PROMPT_FIELDS` 新增两项 `select` 配置：`paper_scope`（至结论 / 全文，默认前者）与 `overflow_mode`（连续全文 / 等距节选，默认前者）；`public/app.js` 支持下拉框渲染与收集，`public/styles.css` / `ui.css` 补充 select 样式；「恢复默认」同步重置。`public/app.js` 的 `renderPromptFields` 允许空字段列表后重建，避免配置尚未到达时打开设置页导致字段空白。 |
+| 回归测试 | `scripts/test-trim-paper.mjs` 重写为结论边界、连续全文、超限提示、可选等距节选与提示词防误判共 10 组断言；`scripts/visual-check.mjs` 扩展设置页两项新控件的保存与恢复默认断言。 |
+
+验证：`npm run check` 通过；`npm run test:trim-paper` 通过；`npm run check:visual` **39 项全部通过**。设置页下拉框截图抽查与输入框样式一致。

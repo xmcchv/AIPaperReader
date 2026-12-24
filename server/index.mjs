@@ -19,7 +19,7 @@ import { handleKgApi } from './kg/routes.mjs';
 import { handlePaperApi } from './paper/routes.mjs';
 import { handleStoreApi } from './paper/store-adapter.mjs';
 import { handleTranslateApi } from './translate/routes.mjs';
-import { readingMessages, structureMessages, askMessages, summaryMessages } from './prompts.mjs';
+import { preparePaperBody, readingMessages, structureMessages, askMessages, summaryMessages } from './prompts.mjs';
 import { buildAskContext } from './context.mjs';
 import { fetchArxivPaper } from './paper.mjs';
 import { SAMPLE_PAPER, DEMO_READING, DEMO_STRUCTURE, DEMO_ASK } from './samples.mjs';
@@ -147,6 +147,13 @@ async function handleAnalyze(req, res) {
 
   try {
     sse.event('meta', { mode: 'live', model: cfg.model, provider: cfg.provider });
+    const prep = preparePaperBody(paper.text);
+    if (prep.truncated) {
+      sse.event('notice', {
+        code: 'paper_overflow',
+        message: `论文正文 ${prep.boundedLength} 字符超出输入上限 ${prep.limit}，尾部约 ${prep.overflowChars} 字符未送入模型；可在设置页「提示词自定义」调大上限或切换长上下文模型`,
+      });
+    }
     const messages = readingMessages(paper.text, { title: paper.title });
     let thinkingChars = 0;
     let lastPush = 0;

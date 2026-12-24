@@ -523,6 +523,15 @@
           <p class="hint">会原样合并进请求体，用于服务商私有开关；留空表示不发送。写成非法 JSON 会保存失败。</p>
         </details>
 
+        <details class="advanced" id="prompt-config-details">
+          <summary>提示词自定义（精读 / 结构化 / 目录 / 追问 / 摘要）</summary>
+          <div class="prompt-config-head">
+            <p class="hint">可修改全部提示词与正文长度上限；改坏后点「恢复默认」即可一键还原。模板中 <code>{{title}}</code> 等占位符会被实际内容替换。</p>
+            <button class="btn tiny ghost" id="btn-reset-prompts" type="button">恢复默认</button>
+          </div>
+          <div id="prompt-fields" class="prompt-fields"></div>
+        </details>
+
         <div class="settings-state">
           <span id="cfg-state" class="pane-meta"></span>
           <button class="btn tiny ghost" id="btn-clear-key" type="button">清除已保存的 Key</button>
