@@ -13,8 +13,14 @@ import { getDb, safeJson, PDF_DIR, dbPath } from './db.mjs';
 const uid = () => `p_${crypto.randomBytes(5).toString('hex')}`;
 const now = () => new Date().toISOString();
 
-const LIST_COLUMNS = `id, title, source, kind, chars, pages, pdf_path, pdf_hash, reading_md,
-  reading_model, blocks_json, tr_count, updated_at, created_at`;
+/**
+ * 轻量摘要 SQL：绝不读取 text / reading_md / blocks_json / tr_json 大字段，
+ * 也不逐行 fs.existsSync，由 has_pdf 与 block_count 维护列直接给出状态。
+ */
+export const SUMMARY_COLUMNS = `id, title, custom_title, source, kind, chars, pages, pdf_path, pdf_hash, pdf_filename,
+  has_pdf, tr_count, block_count, folder_id, sort_order, is_favorite, last_opened_at, deleted_at,
+  reading_model, created_at, updated_at,
+  CASE WHEN length(trim(reading_md)) > 0 THEN 1 ELSE 0 END AS reading_flag`;
 
 function parseBlocks(text) {
   if (!text) return null;
@@ -23,28 +29,87 @@ function parseBlocks(text) {
   return parsed;
 }
 
-function toSummary(row) {
+/**
+ * 判断是否是系统内部存储名（如 k7180o2.pdf、k7180o2、<id>__xxx.pdf）。
+ * 这类名字只是磁盘落盘标识，绝不作为标题、文件名或副标题展示给用户。
+ */
+export function isSystemFileName(value, id = '', storedBase = '') {
+  const s = String(value || '').trim();
+  if (!s) return false;
+  const low = s.toLowerCase();
+  const base = low.replace(/\.pdf$/i, '');
+  const cleanId = String(id || '').toLowerCase();
+  if (cleanId && (base === cleanId || base.startsWith(`${cleanId}__`))) return true;
+  if (storedBase && low === storedBase.toLowerCase()) return true;
+  return false;
+}
+
+/** source 里只有真实原始文件名等非系统文本才有展示价值；'papertrans' 渠道标记、URL、内部存储名均不算 */
+function usableSourceLabel(source, id, storedBase) {
+  const s = String(source || '').trim();
+  if (!s || /^papertrans$/i.test(s) || /^https?:\/\//i.test(s)) return '';
+  if (isSystemFileName(s, id, storedBase)) return '';
+  return s;
+}
+
+export function toSummary(row) {
   if (!row) return null;
-  const blocks = parseBlocks(row.blocks_json);
+  const id = String(row.id || '');
+  const storedBase = row.pdf_path ? path.basename(row.pdf_path) : '';
+  const customTitle = String(row.custom_title || '').trim();
+  const rawTitleRaw = String(row.title || '').trim();
+  const rawTitle = isSystemFileName(rawTitleRaw, id, storedBase) ? '' : rawTitleRaw;
+  const srcLabel = usableSourceLabel(row.source, id, storedBase);
+  const storedPdfFileName = path.basename(String(row.pdf_filename || '').trim());
+  const pdfName =
+    storedPdfFileName && !isSystemFileName(storedPdfFileName, id, storedBase)
+      ? storedPdfFileName
+      : /\.pdf$/i.test(srcLabel)
+        ? path.basename(srcLabel)
+        : '';
+  const fallbackTitle =
+    (pdfName ? pdfName.replace(/\.pdf$/i, '') : '') ||
+    (srcLabel ? srcLabel.replace(/\.pdf$/i, '') : '') ||
+    '未命名论文';
+  const blockCount = Number(row.block_count || 0) ||
+    (row.blocks_json ? parseBlocks(row.blocks_json)?.blocks?.length || 0 : 0);
+  const hasReading =
+    row.reading_flag !== undefined
+      ? Boolean(row.reading_flag)
+      : Boolean(String(row.reading_md || '').trim());
   return {
     id: row.id,
-    title: row.title,
-    source: row.source,
-    kind: row.kind,
-    chars: row.chars,
+    title: customTitle || rawTitle || fallbackTitle || '未命名论文',
+    rawTitle,
+    customTitle,
+    source: row.source || '',
+    pdfName,
+    pdfStoredName: storedBase,
+    pdfHash: row.pdf_hash || '',
+    kind: row.kind || 'text',
+    chars: Number(row.chars || 0),
     pages: Number(row.pages || 0),
-    hasPdf: Boolean(row.pdf_path) && fs.existsSync(row.pdf_path),
-    hasReading: Boolean(String(row.reading_md || '').trim()),
-    hasBlocks: Boolean(blocks && blocks.blocks.length),
-    blocksCount: blocks ? blocks.blocks.length : 0,
+    hasPdf:
+      row.has_pdf !== undefined
+        ? Boolean(Number(row.has_pdf || 0))
+        : Boolean(row.pdf_path),
+    hasReading,
+    hasBlocks: blockCount > 0,
+    blocksCount: blockCount,
+    blockCount,
     trCount: Number(row.tr_count || 0),
-    readingModel: row.reading_model,
+    folderId: row.folder_id || null,
+    sortOrder: Number(row.sort_order || 0),
+    favorite: Boolean(Number(row.is_favorite || 0)),
+    lastOpenedAt: row.last_opened_at || '',
+    deletedAt: row.deleted_at || null,
+    readingModel: row.reading_model || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-function toPaper(row) {
+export function toPaper(row) {
   if (!row) return null;
   return {
     ...toSummary(row),
@@ -57,7 +122,6 @@ function toPaper(row) {
     paperUsage: safeJson(row.paper_usage_json, null),
     outline: safeJson(row.outline_json, null),
     pdf_path: row.pdf_path || '',
-    pdfName: row.pdf_path ? path.basename(row.pdf_path) : '',
     blocks: parseBlocks(row.blocks_json),
     segOverrides: safeJson(row.seg_overrides_json, null),
     translations: safeJson(row.tr_json, []),
@@ -65,11 +129,20 @@ function toPaper(row) {
   };
 }
 
-export function listPapers(limit = 200) {
-  const rows = getDb()
-    .prepare(`SELECT ${LIST_COLUMNS} FROM papers ORDER BY updated_at DESC LIMIT ?`)
-    .all(Number(limit) || 200);
+/** limit <= 0 表示不限制条数（新书架/文件树自行拉全量或游标分页），始终默认过滤回收站 */
+export function listPapers(limit = 0, { includeDeleted = false } = {}) {
+  const where = includeDeleted ? '' : 'WHERE deleted_at IS NULL';
+  const max = Number(limit) || 0;
+  const sql = `SELECT ${SUMMARY_COLUMNS} FROM papers ${where} ORDER BY updated_at DESC${
+    max > 0 ? ' LIMIT ?' : ''
+  }`;
+  const rows = max > 0 ? getDb().prepare(sql).all(max) : getDb().prepare(sql).all();
   return rows.map(toSummary);
+}
+
+export function rowSummaryById(id) {
+  if (!id) return null;
+  return toSummary(getDb().prepare(`SELECT ${SUMMARY_COLUMNS} FROM papers WHERE id = ?`).get(String(id)));
 }
 
 export function getPaper(id) {
@@ -91,11 +164,12 @@ export function savePaper(patch = {}) {
   const existing = patch.id ? getPaper(patch.id) : null;
   const id = existing?.id || uid();
   const stamp = now();
+  const initialFolderId = !existing && patch.folderId ? String(patch.folderId) : null;
 
   const text = patch.text !== undefined ? String(patch.text || '') : existing?.text || '';
   const merged = {
     id,
-    title: patch.title !== undefined ? String(patch.title || '').trim().slice(0, 300) : existing?.title || '',
+    title: patch.title !== undefined ? String(patch.title || '').trim().slice(0, 300) : existing?.rawTitle || existing?.title || '',
     source: patch.source !== undefined ? String(patch.source || '').trim() : existing?.source || '',
     kind: patch.kind !== undefined ? String(patch.kind || 'text') : existing?.kind || 'text',
     text,
@@ -123,11 +197,20 @@ export function savePaper(patch = {}) {
     created_at: existing?.createdAt || stamp,
     updated_at: stamp,
   };
+  const nextSort = initialFolderId || !existing
+    ? Number(
+        conn
+          .prepare(
+            'SELECT COALESCE(MAX(sort_order), 0) AS m FROM papers WHERE folder_id IS ? AND deleted_at IS NULL',
+          )
+          .get(initialFolderId)?.m || 0,
+      ) + 1024
+    : 0;
 
   conn
     .prepare(
-      `INSERT INTO papers (id, title, source, kind, text, chars, pdf_path, reading_md, reading_model, structure_json, ask_json, usage_json, paper_usage_json, outline_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO papers (id, title, source, kind, text, chars, pdf_path, reading_md, reading_model, structure_json, ask_json, usage_json, paper_usage_json, outline_json, folder_id, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          title=excluded.title, source=excluded.source, kind=excluded.kind, text=excluded.text,
          chars=excluded.chars, pdf_path=excluded.pdf_path, reading_md=excluded.reading_md,
@@ -151,6 +234,8 @@ export function savePaper(patch = {}) {
       merged.usage_json,
       merged.paper_usage_json,
       merged.outline_json,
+      initialFolderId,
+      nextSort,
       merged.created_at,
       merged.updated_at,
     );
@@ -181,22 +266,35 @@ export function touchPaper(id) {
 
 const pdfFileName = (id) => `${String(id).replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
 
-/** 写入 PDF 字节；返回落盘路径 */
+/**
+ * 写入 PDF 字节（临时文件原子改名）；始终由服务端字节计算 SHA-256 写入 pdf_hash，
+ * 绝不因调用方未传 hash 把已有哈希覆盖成空字符串。返回落盘路径。
+ */
 export function savePdfBuffer(id, buffer, { name = '', hash = '' } = {}) {
   if (!id) throw new Error('缺少论文 id');
   if (!buffer || !buffer.length) throw new Error('没有收到 PDF 数据');
   fs.mkdirSync(PDF_DIR, { recursive: true });
   const target = path.join(PDF_DIR, pdfFileName(id));
-  fs.writeFileSync(target, buffer);
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, buffer);
+  fs.renameSync(tmp, target);
+  const cleanName = name && !isSystemFileName(name, id, pdfFileName(id)) ? path.basename(String(name)) : '';
   getDb()
-    .prepare('UPDATE papers SET pdf_path = ?, pdf_hash = ?, updated_at = ? WHERE id = ?')
-    .run(target, String(hash || ''), now(), String(id));
-  if (name) {
+    .prepare(
+      "UPDATE papers SET pdf_path = ?, pdf_hash = ?, has_pdf = 1, kind = 'pdf', pdf_filename = CASE WHEN ? != '' THEN ? ELSE pdf_filename END, updated_at = ? WHERE id = ?",
+    )
+    .run(target, sha256, cleanName, cleanName, now(), String(id));
+  if (cleanName) {
     getDb()
       .prepare("UPDATE papers SET title = CASE WHEN title = '' THEN ? ELSE title END WHERE id = ?")
-      .run(String(name).replace(/\.pdf$/i, '').slice(0, 300), String(id));
+      .run(cleanName.replace(/\.pdf$/i, '').slice(0, 300), String(id));
   }
   return target;
+}
+
+export function pdfSha256(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
 /** 兼容旧接口：base64 上传 */
@@ -233,7 +331,13 @@ export function getPdfPath(id) {
 
 export function getPdfName(id) {
   const paper = getPaper(id);
-  return paper?.pdfName || 'document.pdf';
+  if (paper?.pdfName) return path.basename(paper.pdfName);
+  // 未记录原始文件名（老数据）时回退为「展示标题.pdf」，绝不回退成内部存储名 <id>.pdf
+  const base = String(paper?.title || '')
+    .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+    .trim()
+    .slice(0, 120);
+  return base && base !== '未命名论文' ? `${base}.pdf` : 'document.pdf';
 }
 
 /* ------------------------------- 分块 / 译文 ------------------------------ */
@@ -246,15 +350,15 @@ export function setBlocks(id, { blocks, hash = '', overrides = undefined, genera
   const stamp = now();
   if (overrides === undefined) {
     conn
-      .prepare('UPDATE papers SET blocks_json = ?, blocks_hash = ?, blocks_at = ?, updated_at = ? WHERE id = ?')
-      .run(payload, String(hash || ''), stamp, stamp, String(id));
+      .prepare('UPDATE papers SET blocks_json = ?, block_count = ?, blocks_hash = ?, blocks_at = ?, updated_at = ? WHERE id = ?')
+      .run(payload, blocks.length, String(hash || ''), stamp, stamp, String(id));
   } else {
     conn
       .prepare(
-        `UPDATE papers SET blocks_json = ?, blocks_hash = ?, blocks_at = ?, seg_overrides_json = ?, updated_at = ?
+        `UPDATE papers SET blocks_json = ?, block_count = ?, blocks_hash = ?, blocks_at = ?, seg_overrides_json = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(payload, String(hash || ''), stamp, JSON.stringify(overrides || null), stamp, String(id));
+      .run(payload, blocks.length, String(hash || ''), stamp, JSON.stringify(overrides || null), stamp, String(id));
   }
   return getPaper(id)?.blocks;
 }
@@ -282,20 +386,39 @@ export function mergeTranslations(id, items, { engine = '', replace = false } = 
   return { trCount: list.length };
 }
 
-export function deletePaper(id) {
+/** 软删除：默认入口，只写 deleted_at，PDF/译文/精读全部保留，可在回收站恢复 */
+export function trashPaper(id) {
   if (!id) return { ok: false };
-  // 删论文是不可逆操作，留一行日志：出问题时能对上是谁在什么时候删的
-  console.log(`[paper] delete ${id} ${new Date().toISOString()}`);
+  const result = getDb()
+    .prepare('UPDATE papers SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(now(), String(id));
+  return { ok: result.changes > 0 || Boolean(getPaper(id)), id, trashed: result.changes > 0 };
+}
+
+/** 物理彻底删除（仅供回收站二次确认 purge 调用）：清理 PDF 文件与数据库行 */
+export function purgePaperById(id) {
+  if (!id) return { ok: false };
+  console.log(`[paper] purge ${id} ${new Date().toISOString()}`);
   const paper = getPaper(id);
+  const conn = getDb();
+  const result = conn.prepare('DELETE FROM papers WHERE id = ?').run(String(id));
   if (paper?.pdf_path) {
-    try {
-      fs.unlinkSync(paper.pdf_path);
-    } catch {
-      /* 文件不在就算了 */
+    // 防御：仅当没有其他记录引用同一路径时才删物理文件
+    const stillUsed = conn.prepare('SELECT 1 FROM papers WHERE pdf_path = ? LIMIT 1').get(paper.pdf_path);
+    if (!stillUsed) {
+      try {
+        fs.unlinkSync(paper.pdf_path);
+      } catch {
+        /* 文件不在就算了 */
+      }
     }
   }
-  const result = getDb().prepare('DELETE FROM papers WHERE id = ?').run(String(id));
   return { ok: result.changes > 0, id };
+}
+
+/** 旧调用兼容：默认转为软删除；只有显式 { hard: true } 才物理删除 */
+export function deletePaper(id, { hard = false } = {}) {
+  return hard ? purgePaperById(id) : trashPaper(id);
 }
 
 export function paperCount() {

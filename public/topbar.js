@@ -8,10 +8,11 @@
 
 import { toggleColorMode } from './appearance.js';
 
-const VIEWS = ['translate', 'paper', 'kg'];
+const VIEWS = ['shelf', 'translate', 'paper', 'kg'];
 
 const NAV = `
   <nav class="app-switch" data-app-switch aria-label="切换视图">
+    <button type="button" data-view="shelf">书架</button>
     <button type="button" data-view="translate">翻译</button>
     <button type="button" data-view="paper">精读</button>
     <button type="button" data-view="kg">知识图谱</button>
@@ -42,6 +43,11 @@ const READ_ICON = `
     <path d="M12 6.5C10.2 5 7.8 4.4 4 4.5v13c3.8-.1 6.2.5 8 2 1.8-1.5 4.2-2.1 8-2v-13c-3.8-.1-6.2.5-8 2z"/><path d="M12 6.5v13"/><path d="M6.5 8.5h2.5M6.5 11.5h2.5M15 8.5h2.5M15 11.5h2.5"/>
   </svg>`;
 
+const SHELF_ICON = `
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 4v16M9 4v16M14 5l4-1 3 15-4 1zM2 20h20"/>
+  </svg>`;
+
 const MOON_ICON = `
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
     <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
@@ -55,6 +61,7 @@ const GEAR_ICON = `
 
 /** 品牌名与图标沿用各视图原有内容，只统一样式与结构 */
 const BRANDS = {
+  shelf: { icon: SHELF_ICON, name: 'PaperLens', sub: '个人论文书架' },
   translate: { icon: DOC_ICON, name: 'PaperTrans', sub: '论文对照翻译' },
   paper: { icon: READ_ICON, name: 'PaperLens', sub: '原文 · 精读 · 交互图解' },
 };
@@ -71,10 +78,10 @@ export function registerTopbarActions(view, actions) {
 }
 
 function sidebarHtml(view) {
-  if (view === 'kg') return '<span class="app-topbar-placeholder" aria-hidden="true"></span>';
+  if (view === 'kg' || view === 'shelf') return '<span class="app-topbar-placeholder" aria-hidden="true"></span>';
   const id = view === 'translate' ? 'btnSidebar' : 'btn-sidebar-toggle';
   return `
-    <button id="${id}" class="btn icon" type="button" title="历史论文（Ctrl+B）" aria-label="展开或收起历史论文">
+    <button id="${id}" class="btn icon" type="button" title="论文库（Ctrl+B）" aria-label="展开或收起论文库">
       ${SIDEBAR_ICON}
     </button>`;
 }
@@ -130,7 +137,7 @@ function utilsHtml() {
 
 function currentView() {
   const view = document.body.dataset.view;
-  return VIEWS.includes(view) ? view : 'translate';
+  return VIEWS.includes(view) ? view : 'shelf';
 }
 
 function fallbackTheme() {

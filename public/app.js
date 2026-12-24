@@ -6,6 +6,10 @@ import { getReportHtml, printReport, qaPairs, reportFilename, saveReportHtml } f
 import { escapeHtml, isSectionTitle, markAskCitations, parseReading, renderBlocks, splitParagraphs } from './text.js';
 import { registerTopbarActions } from './topbar.js';
 import { initAppearance, openUnifiedSettings, closeUnifiedSettings, isUnifiedSettingsOpen, registerSettingsTab, setAppearance, toggleColorMode } from './appearance.js';
+import { libraryState, subscribe as subscribeLibrary, refresh as refreshLibraryStore, updateMeta, markOpened } from './library/store.js';
+import { importOnePdf } from './library/import.js';
+import { folderPathLabel, folderPathSegments } from './library/model.js';
+import { trashPapersWithUndo, setActiveTrashCleaner } from './library/actions.js';
 
 /* --------------------------------- 基础工具 -------------------------------- */
 
@@ -427,8 +431,7 @@ async function loadFromSource() {
 
 const LS_LAST_PAPER = 'paperlens.lastPaperId';
 let paperSaveTimer = 0;
-let paperSaving = false;
-let paperSaveAgain = false;
+let titleMetaTimer = 0;
 
 /**
  * 论文切换序号：每次切到另一篇论文就 +1。
@@ -441,6 +444,8 @@ const isCurrentPaper = (seq, id) => seq === paperSwitchSeq && (!id || id === sta
 function paperPayload() {
   return {
     id: state.paperId || undefined,
+    // 归类只在新建 INSERT 时被服务端采纳，更新已有记录绝不改变所在文件夹
+    ...(state.paperId ? {} : { folderId: $('#open-target-folder')?.value || null }),
     title: state.paper.title,
     source: state.paper.source,
     kind: state.hasPdf ? 'pdf' : 'text',
@@ -461,33 +466,40 @@ function schedulePaperSave(delay = 900) {
   paperSaveTimer = setTimeout(() => saveCurrentPaper(), delay);
 }
 
-async function saveCurrentPaper() {
-  if (!state.paper.text) return;
-  if (paperSaving) {
-    paperSaveAgain = true;
-    return;
-  }
-  paperSaving = true;
+let paperSaveChain = Promise.resolve(true);
+
+async function doSaveCurrentPaper() {
+  if (!state.paper.text) return true;
   const savingSeq = paperSwitchSeq;
   const savingId = state.paperId;
   try {
     const res = await postJson('/api/paper/save', paperPayload());
     // 保存期间若已切到别的论文，绝不回写旧论文的 id / LS_LAST_PAPER，
     // 否则新论文的后续保存会打到旧记录上，表现为「精读和图解不跟着加载」。
-    if (!isCurrentPaper(savingSeq, savingId)) return;
+    if (!isCurrentPaper(savingSeq, savingId)) return true;
     if (res.ok && res.paper?.id) {
       state.paperId = res.paper.id;
       localStorage.setItem(LS_LAST_PAPER, res.paper.id);
     }
+    return Boolean(res.ok);
   } catch {
-    /* 保存失败不打断阅读 */
-  } finally {
-    paperSaving = false;
-    if (paperSaveAgain) {
-      paperSaveAgain = false;
-      schedulePaperSave(300);
-    }
+    return false;
   }
+}
+
+function saveCurrentPaper() {
+  if (!state.paper.text) return Promise.resolve(true);
+  // 串行队列：flushPaperSave 只需 await 链尾即可保证此前所有挂起改动全部落盘
+  paperSaveChain = paperSaveChain.then(() => doSaveCurrentPaper()).catch(() => false);
+  return paperSaveChain;
+}
+
+/** 立即把精读页挂起的正文/精读/标题改动写到服务端（跨视图切换前调用） */
+async function flushPaperSave() {
+  clearTimeout(paperSaveTimer);
+  paperSaveTimer = 0;
+  if (!state.paper.text) return true;
+  return saveCurrentPaper();
 }
 
 function blobToBase64(blob) {
@@ -617,6 +629,7 @@ async function ensureStructureAnchors(id, seq = paperSwitchSeq) {
 
 async function loadPaperById(id) {
   if (!id) return false;
+  if (state.paperId && state.paperId !== id) await flushPaperSave();
   const seq = ++paperSwitchSeq; // 发起切换即递增：早于此号的异步回调全部作废
   // 切到不同论文时先清空精读/图解，避免 fetch 期间一直显示上一篇的内容让人以为没切换。
   // 只在真正换论文时清（首次加载 state.paperId 为空时不清，避免闪一下空面板）。
@@ -636,6 +649,7 @@ async function loadPaperById(id) {
       return false;
     }
     applyPaperRecord(res.paper, seq);
+    markOpened(id);
     return true;
   } catch {
     if (isCurrentPaper(seq)) hidePaperLoading();
@@ -655,48 +669,66 @@ async function loadInitialPaper() {
   return restored;
 }
 
+function renderOpenTargetFolders() {
+  const sel = $('#open-target-folder');
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = ['<option value="">顶层书架（默认）</option>'];
+  const walk = (parentId, depth) => {
+    const kids = libraryState.folders
+      .filter((f) => (f.parentId || null) === (parentId || null))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+    for (const f of kids) {
+      const indent = '　'.repeat(depth);
+      opts.push(`<option value="${escapeHtml(f.id)}">${indent}📁 ${escapeHtml(f.name)}</option>`);
+      if (depth < 8) walk(f.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  sel.innerHTML = opts.join('');
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+}
+
 async function refreshLibrary() {
-  try {
-    const res = await fetch('/api/paper/library').then((r) => r.json());
-    state.library = res.papers || [];
-  } catch {
-    state.library = [];
-  }
+  await refreshLibraryStore({ force: true }).catch(() => {});
+  state.library = libraryState.papers;
+  renderOpenTargetFolders();
   renderLibrary();
 }
 
 function renderLibrary() {
   const host = $('#library-list');
   if (!host) return;
-  if (!state.library.length) {
-    host.innerHTML = '<p class="hint">论文库还是空的。载入并精读一篇论文后会自动保存到这里。</p>';
+  state.library = libraryState.papers;
+  const q = String($('#library-filter')?.value || '').trim().toLowerCase();
+  const list = libraryState.papers.filter((p) => {
+    if (!q) return true;
+    return `${p.title}\n${p.pdfName}\n${folderPathLabel(libraryState.folders, p.folderId)}`.toLowerCase().includes(q);
+  });
+  if (!list.length) {
+    host.innerHTML = `<p class="hint">${q ? '没有匹配的论文。' : '论文库还是空的。导入 PDF 或精读一篇论文后会出现在这里。'}</p>`;
     return;
   }
-  host.innerHTML = state.library
-    .map(
-      (paper) => `<div class="lib-item" data-id="${escapeHtml(paper.id)}">
+  host.innerHTML = list
+    .map((paper) => {
+      const pathLabel = folderPathLabel(libraryState.folders, paper.folderId);
+      return `<div class="lib-item" data-id="${escapeHtml(paper.id)}">
         <button class="lib-open" type="button" data-id="${escapeHtml(paper.id)}">
           <strong>${escapeHtml(paper.title || '未命名论文')}</strong>
-          <small>${Number(paper.chars || 0).toLocaleString()} 字 · ${paper.hasReading ? '有精读' : '未精读'} · ${new Date(paper.updatedAt).toLocaleString()}</small>
+          <small>📂 ${escapeHtml(pathLabel)} · ${paper.hasPdf ? 'PDF' : '仅正文'} · ${paper.hasReading ? '有精读' : '未精读'} · ${new Date(paper.updatedAt).toLocaleString()}</small>
         </button>
-        <button class="btn tiny ghost lib-del" type="button" data-del="${escapeHtml(paper.id)}" title="从论文库删除">删除</button>
-      </div>`,
-    )
+        <button class="btn tiny ghost lib-del" type="button" data-del="${escapeHtml(paper.id)}" title="移入回收站（可恢复）">移入回收站</button>
+      </div>`;
+    })
     .join('');
 }
 
 async function deleteLibraryPaper(id) {
-  try {
-    const res = await postJson('/api/paper/delete', { id });
-    if (!res.ok) return toast('删除失败');
-    if (state.paperId === id) {
-      state.paperId = '';
-      localStorage.removeItem(LS_LAST_PAPER);
-    }
-    await refreshLibrary();
-    toast('已从论文库删除');
-  } catch (err) {
-    toast(`删除失败：${err.message}`);
+  const ok = await trashPapersWithUndo([id]);
+  if (ok) {
+    await refreshLibraryStore({ force: true }).catch(() => {});
+    renderLibrary();
+    toast('已移入回收站，可在书架或侧栏回收站恢复');
   }
 }
 
@@ -938,6 +970,7 @@ function setPaper(paper, { keepReading = false } = {}) {
   // applyPaperRecord 传 keepReading:true，序号由 loadPaperById 统一递增，避免双重计数。
   if (!keepReading) {
     paperSwitchSeq += 1;
+    state.paperId = '';
     hidePaperLoading();
   }
   state.paper = {
@@ -2169,6 +2202,9 @@ function switchOpenTab(tab) {
   $$('#dlg-open .tab-panel').forEach((p) => {
     p.hidden = p.dataset.tab !== tab;
   });
+  const targetField = $('#open-target-field');
+  if (targetField) targetField.hidden = tab === 'library';
+  if (tab !== 'library') renderOpenTargetFolders();
   $('#open-error').hidden = true;
 }
 
@@ -2203,18 +2239,32 @@ async function loadArxiv() {
 
 async function loadPdfFile(file) {
   const status = $('#upload-status');
-  status.textContent = '正在解析 PDF（提取段落与坐标）…';
+  status.textContent = '正在校验并导入论文库…';
   try {
     const bytes = await file.arrayBuffer();
+    const targetFolderId = $('#open-target-folder')?.value || null;
+    // 统一走服务端 SHA-256 导入：同一 PDF 复用原 paperId，不建重复无 PDF 记录，也不改已有归类
+    const imp = await importOnePdf(bytes, { name: file.name, targetFolderId, confirmDuplicate: true });
+    if (!imp || imp.cancelled || !imp.paperId) {
+      status.textContent = '';
+      return;
+    }
+    if (imp.reused) {
+      await loadPaperById(imp.paperId);
+      status.textContent = '';
+      $('#dlg-open').close();
+      toast('这篇 PDF 已在书架中，已直接打开并保留原有精读与记录');
+      return;
+    }
+
+    status.textContent = '正在解析 PDF（提取段落与坐标）…';
     // 先用翻译页同一套 extractor 抽规范分块，保证两个视图第一次打开就对得上
-    status.textContent = '正在提取分块…';
     const shared = await buildSharedBlocks(bytes);
-    // pdf.js 会把传入的 ArrayBuffer transfer 走（之后 byteLength 变成 0），
-    // 这里先复制一份再解析，原始 bytes 留给 IndexedDB 持久化
     const result = await pdfView.load(bytes.slice(0), { blocks: shared });
     if (result.text.length < 200) {
       throw new Error('PDF 里几乎没抽到文本，可能是扫描件');
     }
+    await flushPaperSave();
     setPaper({
       title: file.name.replace(/\.pdf$/i, ''),
       text: result.text,
@@ -2222,18 +2272,20 @@ async function loadPdfFile(file) {
       hasPdf: true,
       pdfPages: result.numPages,
     });
-    // setPaper 会清空 state.blocks，这里把刚抽好的分块放回来，供落库使用
+    // 绑定统一导入创建的 paperId，正文/精读直接写回这条记录，PDF 已在服务端无需重复上传
+    state.paperId = imp.paperId;
     state.blocks = shared?.length ? shared : null;
-    // 存一份原始字节，刷新页面后还能回到 PDF 原版视图
     idbPut('last-pdf', { name: file.name, bytes, savedAt: Date.now() }).catch(() => {});
     await saveCurrentPaper();
-    await uploadPdfToServer(bytes);
+    await saveBlocksToServer(state.paperId, state.blocks);
+    markOpened(state.paperId);
+    refreshLibraryStore({ force: true }).catch(() => {});
     status.textContent = '';
     $('#dlg-open').close();
-    toast(`已解析 ${result.numPages} 页 · ${result.text.length.toLocaleString()} 字符，点任意段落可问 AI`, 3600);
+    toast(`已解析 ${result.numPages} 页并放入书架 · ${result.text.length.toLocaleString()} 字符，点任意段落可问 AI`, 3600);
   } catch (err) {
     status.textContent = '';
-    openError(`PDF 解析失败：${err.message}（需要联网加载 pdf.js，或改用「粘贴正文」）`);
+    openError(`PDF 打开失败：${err.message}`);
   }
 }
 
@@ -2467,7 +2519,23 @@ function bindEvents() {
     state.paper.title = ev.target.value;
     persistPaper();
     schedulePaperSave(800);
+    // 同步书架自定义标题（custom_title 独立保存，不会覆盖 PDF 原始文件名）
+    clearTimeout(titleMetaTimer);
+    const pid = state.paperId;
+    const title = ev.target.value.trim();
+    if (pid) {
+      titleMetaTimer = setTimeout(() => {
+        updateMeta({ id: pid, title }).catch(() => {});
+      }, 500);
+    }
   };
+
+  $('#library-filter')?.addEventListener('input', () => renderLibrary());
+  renderOpenTargetFolders();
+  subscribeLibrary(() => {
+    renderOpenTargetFolders();
+    if ($('#dlg-open')?.open) renderLibrary();
+  });
 
   $$('[data-open]').forEach((btn) => {
     btn.onclick = () => {
@@ -2883,7 +2951,7 @@ async function main() {
   if (fromGraph) {
     restored = true;
     schedulePaperSave(0);
-  } else {
+  } else if (document.body.dataset.view !== 'shelf' || new URLSearchParams(location.search).get('paper')) {
     restored = await loadInitialPaper();
   }
   updateGraphButton();
@@ -2902,10 +2970,24 @@ async function main() {
   });
 }
 
-/* 外壳与共享侧栏从这里打开论文：翻译页点侧栏时也走这条路 */
+// 回收站清理钩子：当前精读论文被移入回收站时重置状态与计时器，防止自动保存复活
+setActiveTrashCleaner((ids) => {
+  if (!Array.isArray(ids) || !ids.includes(state.paperId)) return;
+  clearTimeout(paperSaveTimer);
+  paperSaveTimer = 0;
+  clearTimeout(titleMetaTimer);
+  state.paperId = '';
+  localStorage.removeItem(LS_LAST_PAPER);
+  setPaper({ title: '', text: '', source: '' });
+  $('#paper-title').value = '';
+  window.dispatchEvent(new CustomEvent('paperlens:paperchange'));
+});
+
+/* 外壳与共享侧栏从这里打开论文：统一走 openPaperIn 协调器 */
 window.paperlens = {
   ...(window.paperlens || {}),
   loadPaperById,
+  flushPaperSave,
   refreshLibrary,
   getPaperOutlineProvider,
   // 共享历史列表在精读页展示精读自己的选中论文（不改变翻译页的选中态）

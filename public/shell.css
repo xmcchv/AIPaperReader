@@ -196,6 +196,17 @@ body {
   min-height: 0;
 }
 
+#view-shelf {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#view-shelf[hidden] {
+  display: none !important;
+}
+
 /* 精读视图沿用原来的 display:contents，顶栏与工作区直接落进 .app-main */
 #view-paper[hidden] {
   display: none !important;
@@ -229,9 +240,32 @@ body.sidebar-collapsed #view-translate .workspace {
   margin-left: 0;
 }
 
-/* 图谱自己 fixed 铺满，且不显示侧栏 */
-body[data-view='kg'] #sidebar {
+/* 图谱与书架铺满工作区，且不显示侧栏 */
+body[data-view='kg'] #sidebar,
+body[data-view='shelf'] #sidebar {
   display: none;
+}
+
+/* 首屏防闪屏：shell.js 执行前先按 data-view 隐藏非目标视图容器 */
+body[data-view='shelf'] #view-translate,
+body[data-view='shelf'] #view-paper,
+body[data-view='shelf'] #view-kg,
+body[data-view='translate'] #view-shelf,
+body[data-view='translate'] #view-paper,
+body[data-view='translate'] #view-kg,
+body[data-view='paper'] #view-shelf,
+body[data-view='paper'] #view-translate,
+body[data-view='paper'] #view-kg,
+body[data-view='kg'] #view-shelf,
+body[data-view='kg'] #view-translate,
+body[data-view='kg'] #view-paper {
+  display: none !important;
+}
+
+@media (max-width: 860px) {
+  #view-shelf .app-topbar-title small {
+    display: none;
+  }
 }
 
 body[data-view='kg'] #view-kg {

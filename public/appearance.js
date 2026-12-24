@@ -15,7 +15,7 @@ const THEME_KEY = 'paperlens.theme';
 const LEGACY_KG_THEME_KEY = 'kg-theme';
 const PREFS_KEY = 'paperlens.appearance.v1';
 const UNIFIED_ID = 'unified-settings';
-const TABS = ['translate', 'ai', 'theme'];
+const TABS = ['shelf', 'translate', 'ai', 'theme'];
 
 const SKINS = ['default', 'glass', 'liquid'];
 const SKIN_LABELS = {

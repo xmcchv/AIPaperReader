@@ -15,15 +15,16 @@ import { HttpError, readBody, readBuffer, sendJson, serveFile } from '../shared/
 import { loadConfig } from '../shared/config.mjs';
 import { parseOutline } from './outline.mjs';
 import { enrichStructureWithOutline } from './anchors.mjs';
+import { importPdfBytes } from './organizer.mjs';
 import {
   deletePaper,
   ensurePaper,
-  findByHash,
   getPaper,
   getPdfPath,
   listPapers,
   mergeTranslations,
   paperStats,
+  pdfSha256,
   savePaper,
   savePdf,
   savePdfBuffer,
@@ -104,25 +105,18 @@ export async function handlePaperApi(req, res, url) {
     return true;
   }
 
-  /** 打开 PDF：同一份文件（hash 相同）永远对应同一个 paperId */
+  /** 打开 PDF：服务端按真实字节 SHA-256 去重，命中复用，未命中新建 */
   if (method === 'POST' && pathname === '/api/paper/open') {
-    const hash = String(url.searchParams.get('hash') || '').trim();
     const name = String(url.searchParams.get('name') || 'document.pdf');
-    const hit = hash ? findByHash(hash) : null;
-    if (hit) {
-      sendJson(res, 200, { ok: true, reused: true, paper: hit });
-      return true;
-    }
     const buf = await readBuffer(req);
     if (!buf.length) throw new HttpError(400, '没有收到 PDF 数据');
-    const created = savePaper({
-      title: name.replace(/\.pdf$/i, ''),
-      source: name,
-      kind: 'pdf',
-      text: '',
+    const out = await importPdfBytes(buf, {
+      name,
+      targetFolderId: url.searchParams.get('folderId'),
+      onDuplicate: String(url.searchParams.get('onDuplicate') || 'keep'),
+      restoreTrash: true,
     });
-    savePdfBuffer(created.id, buf, { name, hash });
-    sendJson(res, 200, { ok: true, reused: false, paper: getPaper(created.id) });
+    sendJson(res, 200, out);
     return true;
   }
 
@@ -156,7 +150,7 @@ export async function handlePaperApi(req, res, url) {
 
   if (method === 'POST' && pathname === '/api/paper/delete') {
     const body = await readBody(req);
-    sendJson(res, 200, { ok: true, ...deletePaper(String(body.id || '')) });
+    sendJson(res, 200, { ok: true, ...deletePaper(String(body.id || ''), { hard: body.hard === true }) });
     return true;
   }
 
@@ -175,7 +169,7 @@ export async function handlePaperApi(req, res, url) {
     ensurePaper(id, { title: String(url.searchParams.get('name') || ''), kind: 'pdf' });
     const buf = await readBuffer(req);
     savePdfBuffer(id, buf, { name: String(url.searchParams.get('name') || '') });
-    sendJson(res, 200, { ok: true, bytes: buf.length });
+    sendJson(res, 200, { ok: true, bytes: buf.length, pdfHash: pdfSha256(buf) });
     return true;
   }
 

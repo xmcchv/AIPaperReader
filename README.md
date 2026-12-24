@@ -1,8 +1,8 @@
-# PaperLens · 翻译 + 精读 + 知识图谱
+# PaperLens · 书架 + 翻译 + 精读 + 知识图谱
 
-同一个本地网页承载三个视图：**对照翻译**（PDF 分块 + 逐段中英）、**AI 精读**（原文 / 精读 / 交互图解）、**知识图谱**（概念与前置关系）。顶栏一键切换，论文只入库一次，三个视图读的是同一条记录。**可配置任意 OpenAI 兼容模型 API**（Kimi / DeepSeek / OpenAI / 智谱 / Ollama / 自建端点），翻译引擎另有十几家可选，免费引擎零配置。
+同一个本地网页承载四个视图：**书架**（多层文件夹、封面网格 / 文件列表、归类整理）、**对照翻译**（PDF 分块 + 逐段中英）、**AI 精读**（原文 / 精读 / 交互图解）、**知识图谱**（概念与前置关系）。顶栏一键切换，论文只入库一次，四个视图读的是同一条记录。**可配置任意 OpenAI 兼容模型 API**（Kimi / DeepSeek / OpenAI / 智谱 / Ollama / 自建端点），翻译引擎另有十几家可选，免费引擎零配置。
 
-![布局](https://img.shields.io/badge/layout-翻译%20%7C%20精读%20%7C%20图谱-4da3ff) ![deps](https://img.shields.io/badge/dependencies-0-3ddc97) ![node](https://img.shields.io/badge/node-%3E%3D22.5-339933) ![storage](https://img.shields.io/badge/storage-SQLite%20(WAL)-4da3ff)
+![布局](https://img.shields.io/badge/layout-书架%20%7C%20翻译%20%7C%20精读%20%7C%20图谱-4da3ff) ![deps](https://img.shields.io/badge/dependencies-0-3ddc97) ![node](https://img.shields.io/badge/node-%3E%3D22.5-339933) ![storage](https://img.shields.io/badge/storage-SQLite%20(WAL)-4da3ff)
 
 ## 快速开始
 
@@ -15,21 +15,43 @@ node server/index.mjs
 
 需要 **Node ≥ 22.5**（论文库与知识图谱使用 Node 内置的 `node:sqlite`，仍然零依赖）。没有安装步骤，也没有 `npm install`：服务端只用 Node 内置模块，前端是原生 HTML/CSS/ESM；pdf.js 与 KaTeX 已内置在 `public/vendor/`，离线也能解析 PDF 与渲染公式（本地文件缺失时才回退 CDN）。
 
-## 三个视图，一份论文库
+## 四个视图，一份论文库
 
-顶栏最左边是历史论文侧栏的开关，紧跟着 `翻译 | 精读 | 知识图谱` 三个按钮。地址始终是同一个 `/`，用 `?view=translate|paper|kg` 记录，刷新后停在原视图；`?paper=<id>` 之类的深链会直接落到对应视图。左侧侧栏在翻译与精读之间共用（图谱页有自己的概念栏），点一条就在当前视图打开同一篇。
+顶栏是全局切换器 `书架 | 翻译 | 精读 | 知识图谱`。地址始终是同一个 `/`，用 `?view=shelf|translate|paper|kg` 记录；`?paper=<id>`、`?graph=` 等深链会直接落到对应视图。
+
+启动页规则：全新用户默认进**书架**；升级前已有视图使用记录的老用户自动**保留上次视图**；可在统一设置的「书架与启动」页签改成固定书架 / 上次视图 / 精读页（对应浏览器 `localStorage` 的 `paperlens.startupView`：`shelf` / `last` / `paper`）。左侧「论文库」侧栏在翻译与精读之间共用（书架页有自己的完整书架主区、侧栏默认隐藏；图谱页有自己的概念栏）。
 
 | 视图 | 看什么 | 适合 |
 | --- | --- | --- |
+| 书架 | 多层文件夹、封面网格或文件列表、最近阅读、回收站 | 像小说书架一样长期管理和归类文献 |
 | 翻译 | 左 PDF 分块，右逐段英文 + 中文 | 快速过全文，或对照某一段 |
 | 精读 | 原文（PDF / 文本）· AI 精读 · 交互图解 | 吃透方法与创新点 |
 | 知识图谱 | 概念、前置关系、原文出处 | 把多篇论文织成一张网 |
 
-三个视图共享同一条论文记录，所以：
+四个视图共享同一条论文记录，所以：
 
-- 翻译页打开 PDF 会**立刻入库**（按文件指纹去重，同一份 PDF 不会出现两条），侧栏马上能看到
+- 任何视图导入 PDF 都会**立刻入库**，按**服务端真实字节 SHA-256** 去重：同一份 PDF 不会出现第二条，重复导入默认**在原位置打开、不改归类**（也可明确选“移动到所选位置”）
 - **分块只算一次**：翻译页抽出的块存进论文库，精读页的 PDF 热区直接用同一份，于是「翻译卡片里那段」和「精读里点开的那块」是同一个矩形
 - **译文也只存一份**：精读页点段落时，卡片里直接给出中文对照
+
+### 书架与论文库管理
+
+- **逻辑文件夹，不动磁盘 PDF**：一篇论文归属唯一文件夹（`folder_id`，`NULL` 即顶层书架），移动/重命名/删除文件夹只改数据库字段，绝不搬动磁盘上的 PDF 原件。文件夹最多嵌套 10 层，同级名称不区分大小写判重，移动防自指与防环。
+- **删除文件夹绝不删论文**：删除非空文件夹默认把里面的论文和子文件夹**上移保留到父目录**（`promote`），不需要先手动清空。
+- **封面网格与文件列表**：卡片封面按需渲染 PDF 首页并按 PDF 哈希缓存到数据库（`paper_covers`，同一内容共享封面），带文字兜底封面、翻译/精读进度徽标和收藏星标；也可切成类似资源管理器的文件列表（点击表头可排序）。支持面包屑、搜索、状态筛选、按标题/页数/最近打开/导入时间排序、按住 Ctrl/Cmd 多选批量移动/收藏/回收，以及“最近阅读”横排书架。
+- **导入与拖拽归类 / 手动插位排序**：默认导入到**顶层书架**，可在「设置 → 书架与启动」改为“每次询问”或“当前文件夹”，也可在书架顶栏导入下拉和「打开论文」弹窗中临时指定目标文件夹。把论文卡片或文件夹拖到别的文件夹卡片/面包屑上可直接移动归类（支持撤销 Toast）；把外部 PDF 文件直接拖到某个文件夹上则会**直接导入到那个文件夹**。在「手动顺序」且未搜索/筛选时，把卡片拖到另一张卡片之间（网格看左右半、列表看上下半，蓝色指示条提示）即可**插位调序并持久化** `sort_order`（也支持跨目录拖入插位，带撤销 Toast；菜单里还有「前移/后移一位」）。归类与排序都**不刷新 `updated_at`**。
+- **标签 / 专题多归属与侧栏键盘细节**：文件夹是“唯一存放位置”，标签/专题是“跨目录多归属”——一篇论文可同时挂多个专题标签。卡片显示标签 chip 点击即筛选，工具栏可按标签过滤，支持单篇设置、批量打标签、文件夹批量打标签与侧栏「专题 / 标签」分组；删标签只删关联绝不删论文。侧栏树支持完整键盘导航：`↑`/`↓` 移动焦点、`←`/`→` 收起/展开与进出层级、`Home`/`End` 首尾跳转、`Enter` 打开、`Esc` 收起/清搜索/退出最近阅读；所有共享弹窗支持 `Tab`/`Shift+Tab` 焦点圈闭与关闭后焦点归还触发按钮。
+- **书架实时翻译进度**：正在翻译的论文在书架封面底部直接显示「翻译中 N%」动态徽标，顶栏摘要同步提示（同页或跨标签页实时同步，不整页刷新书架）。
+- **侧栏「论文库」文件树**：原来的平铺“历史论文列表”升级为树状论文库，显示文件夹层级与展开记忆、跨目录搜索、“最近阅读”入口、定位当前论文和回收站入口。点论文默认在**当前视图**打开（精读侧栏点则不跳翻译），右键可指定用另一视图打开；打开前会先等当前页保存完成，避免旧文写进新记录。
+- **「整理工具 ▾」（书架右上角）**：
+  - **标签 / 专题管理**：新建、改色、重命名、删除标签。
+  - **文件夹 / 专题知识图谱**（图谱顶栏「专题子图」或右键菜单也可进入）：圈定文件夹（含/不含子目录）、标签或收藏范围生成知识子图预览（不改动原图谱布局），提供**跨论文对比**（共同概念点击定位、两两 Jaccard 相似度、各论文独有概念）、把范围内未入图论文一键补推入图，以及「另存为独立专题图谱」。
+  - **合并重复历史论文**：按 PDF SHA-256 相同或标题高度相似自动找出候选组，逐字段（标题/正文/分段/译文/精读/结构化/追问/大纲）预览来源或并集后再执行；执行前自动生成数据库快照，合并后标签/收藏取并集、知识图谱资料重指向主记录，**副记录只进回收站不物理删除**（可恢复）。
+  - **导出 / 导入目录结构清单**：导出文件夹层级与论文归属 JSON 用于跨机器迁移目录结构（清单内不含 PDF 字节；按 SHA-256 → id → 标题匹配本机已有论文，找不到的只列 unmatched 绝不建空记录；正式导入前先 dryRun 预演确认，非破坏合并）。
+  - **统一备份与恢复**：一键导出完整 `.zip`（含数据库快照：文件夹、归类、标签、回收站、封面 + PDF 原件 + 目录清单，可选模型配置与全部知识图谱库）；恢复采用「上传暂存与完整性校验预览 → 确认后自动先生成当前现场 `before-restore` 完整备份再热替换」两阶段流程，跨机器自动重映射 `pdf_path`，失败自动回滚。包内 `config.json` 若含用原机器密钥加密的 API Key，换电脑后可能需重新输入 Key。
+- **标题与文件名干净展示**：前端标题、书架、侧栏只显示论文标题（自定义重命名优先），**不显示系统内部存储文件名**（如 `k7180o2.pdf`、`<id>.pdf`）；翻译页顶栏文件胶囊显示原始文件名或「论文标题.pdf」。归类移动、重命名、收藏和最近打开都**不改变内容更新时间 `updated_at`**；自定义重命名不会被后续翻译自动保存的文件名覆盖。
+- **无 PDF 的“仅正文”记录**：arXiv 文本、粘贴正文等记录也会出现在书架（带“仅正文”徽标），可直接精读；点「补传 PDF」后把原件挂到原 `paperId` 上（若该 PDF 哈希已属于另一篇会提示冲突，不会静默建重复记录）。
+- **回收站与自动快照**：删除论文一律进软删除回收站（各列表立即隐藏），支持**恢复**到原目录（原目录已被删除则放回顶层书架）；只有回收站里的“彻底删除”需二次确认，并会在清理 PDF 和数据库行之前自动生成数据库快照。此外数据库版本升级迁移前也会自动快照（`VACUUM INTO`），快照统一放在 `~/.paperlens/data/backups/`。
 
 第一次启动时**未配置 API Key，会进入 demo 模式**——点「示例论文」→「开始精读」就能看到完整交互；图谱侧点「看看示例图谱」也能直接体验。翻译视图用「免费自动」引擎时不需要任何 Key，开箱就能翻。
 
@@ -115,7 +137,7 @@ $env:PAPERLENS_API_KEY='sk-xxx'; node server/index.mjs
 - 「＋PDF」：直接上传本地 PDF
 - 「arXiv」：按编号或链接抓取，抓标题、摘要，并尽量抓 arXiv HTML 全文（去掉了许可声明、参考文献等噪音）
 - 「粘贴」：直接贴正文
-- 也支持拖拽 `.txt` / `.md` / `.pdf` 到「打开论文」对话框；PDF 在浏览器本地用 pdf.js 解析，文件不上传服务器，也不会和精读结果抢版面
+- 也支持拖拽 `.txt` / `.md` / `.pdf` 到「打开论文」对话框，并在弹窗里选择要放进的文件夹（默认顶层书架）；PDF 在浏览器本地用 pdf.js 解析，同时原件会上传到本机服务（`127.0.0.1`）按 SHA-256 去重并落盘到本机论文库，不会外发到任何第三方，也不会和精读结果抢版面
 
 **原文双视图**
 - **PDF 原版**（上传 PDF 后默认）：pdf.js 渲染真实页面，原版排版、图、公式都在；上面叠加解析出的**章节/段落热区**——鼠标划过整段高亮，章节标题带紫色底并浮出标题名，图注单独标色；点击任意段落弹出该段原文（可复制、可「针对这段问 AI」），顶部可缩放/适应宽度
@@ -185,10 +207,18 @@ server/
     llm.mjs          OpenAI 兼容客户端：流式 SSE、JSON 抽取、视觉输入
     http.mjs         JSON / SSE / 静态文件工具
   paper/
-    routes.mjs       论文库 API（/api/paper/*，含 open / blocks / translate）
-    library.mjs      papers.db：正文 / PDF / 分块 / 译文 / 精读 / 结构化 / 追问
-    db.mjs           单库连接与建表（papers / tr_cache / seg_cache / prefs）
-    store-adapter.mjs 翻译页的旧接口 /api/store/* → 论文库
+    routes.mjs       论文库基础 API（/api/paper/*，含 open / blocks / translate）
+    library-routes.mjs 书架与归类 API（/api/library/*：文件夹、移动排序、标签、子图、查重合并、清单、备份、回收站、封面）
+    organizer.mjs    文件夹 CRUD（防环/判重/promote）、SHA-256 导入去重、手动插位排序、软删除恢复与 purge 前快照
+    tags.mjs         标签/专题多归属（CRUD、增量/精确设置、any/all 解析、批量附 tagIds）
+    kg-scope.mjs     文件夹/标签范围圈定、知识子图筛选与跨论文对比、另存独立专题图谱
+    merge.mjs        重复候选分组（同哈希/标题相似）、逐字段合并计划预览与执行（快照+副记录软删+KG 重指向）
+    structure.mjs    目录结构清单导出与导入（路径表达层级、哈希/标题匹配、dryRun 回滚、非破坏合并）
+    zip.mjs          零依赖流式 ZIP 读写（CRC32 校验、拒绝 Zip64/多卷与 Zip Slip、安全提取）
+    backup.mjs       统一备份 zip 生成与两阶段热恢复（暂存校验、before-restore 安全包、pdf_path 重映射与回滚）
+    library.mjs      papers.db 读写与轻量摘要：正文 / PDF / 分块 / 译文 / 精读 / 归类 / 元数据；过滤内部存储名
+    db.mjs           单库连接、建表与 user_version 迁移（papers / paper_folders / paper_covers / paper_tags 等），迁移前快照
+    store-adapter.mjs 翻译页的旧接口 /api/store/* → 论文库（project id 即 paperId）
   translate/
     routes.mjs       /api/translate/*（批量翻译 / 测试连接 / AI 分段 / 服务目录 / 凭据保存）
     translate.mjs    十几家翻译服务的协议适配、缓存、回退链
@@ -202,11 +232,19 @@ server/
     web.mjs          网页与 arXiv 正文抓取
     demo.mjs         内置示例图谱
 public/
-  index.html         单页外壳：翻译 / 精读 / 图谱三个视图 + 共享侧栏
+  index.html         单页外壳：书架 / 翻译 / 精读 / 图谱四个视图 + 共享论文库侧栏
   app.js             精读状态机、论文库持久化、一键推送
-  shell.js           三视图切换（?view=translate|paper|kg）+ 侧栏开合
-  shell.css          外壳布局：侧栏从顶栏下方展开、内容让位
-  sidebar.css        历史论文侧栏样式（由 scope-css 生成）
+  shell.js           四视图切换（?view=shelf|translate|paper|kg）、启动页偏好 + 侧栏开合
+  shell.css          外壳布局与首屏防闪屏规则
+  sidebar.css        论文库侧栏基础样式（由 scope-css 生成，勿手改）
+  library/           共享论文库模块：
+    store.js         单一数据源（分页/全量摘要、订阅、meta/移动/回收等操作自动刷新）
+    tree-view.js     侧栏「论文库」文件树（独占渲染 #historyList）
+    import.js        统一 SHA-256 导入、预检去重与重复确认对话框
+    open-coordinator.js 跨视图打开协调器（先等当前页保存，再切视图加载目标论文）
+    actions.js dialogs.js ui.js model.js init.js library.css
+    research-tools.js 整理工具面板：标签管理、重复合并、目录清单导入导出、统一备份恢复
+  shelf/             书架主视图：view.js（网格/列表/手动插位/面包屑/批量/实时翻译徽标）、cover.js（首页封面缓存）、shelf.css
   theme.css          统一配色（暖白 / 中性深）
   blocks.js          PDF 分块抽取（翻译页与精读页共用）+ 整篇提取
   text.js            原文分段、精读 markdown 解析（纯函数）
@@ -227,7 +265,10 @@ public/
     pdfjs/                         本地 pdf.js（pdf.min.mjs / worker / cmaps / 标准字体）
 scripts/
   check.mjs                        跨平台语法检查（node --check）
+  check-css-scope.mjs              校验作用域化 CSS 与源文件同步（npm run check 会一并调用）
   smoke.mjs                        临时数据目录启动 + 关键接口冒烟
+  test-library.mjs                 论文库全量数据层测试（27 组：归类/插位/标签/子图/查重合并/清单/ZIP/热备份恢复/千篇压测）
+  visual-check.mjs                 无头 Chrome 视觉与交互回归（隔离数据目录，npm run check:visual）
   scope-css.mjs                    把翻译页样式作用域化（npm run css:scope）
   migrate-papertrans.mjs           旧 .cache/papertrans.sqlite → papers.db
   encrypt-translate-keys.mjs       把旧明文翻译 Key 加密进 config.json
@@ -235,10 +276,12 @@ scripts/
   browser-check.mjs / shot.mjs     无头 Chrome 冒烟与截图（开发用）
 .github/workflows/ci.yml           Ubuntu / macOS / Windows 矩阵
 tools/restore-from-reports.mjs     从精读报告还原图谱
+docs/书架与论文库改造设计方案.md    书架、论文库树与数据模型方案及实施记录
+docs/升级改造设计方案.md           总体升级改造路线（含论文库 6.1 节）
 docs/开发纪要.md                   图谱设计决策与运维记录
 docs/合并设计方案.md               合并架构与分阶段方案
 data/config.example.json           配置模板（实际配置在 ~/.paperlens/config.json）
-~/.paperlens/data/                 图谱库、论文库、PDF、每日快照（不进仓库）
+~/.paperlens/data/                 图谱库、论文库、PDF、backups/ 快照（不进仓库）
 ```
 
 ## 接口
@@ -255,14 +298,27 @@ data/config.example.json           配置模板（实际配置在 ~/.paperlens/c
 | POST | `/api/export/summary` | 导出报告前的执行摘要 + 追问要点；demo/失败时返回本地归纳 |
 | POST | `/api/paper/fetch` | 按 arXiv 编号/链接抓取论文 |
 | GET | `/api/sample` | 内置示例论文 |
-| GET | `/api/paper/library` | 论文库列表（标题 / 页数 / 字数 / 分块数 / 译文数 / 是否有精读 / 是否有 PDF） |
+| GET | `/api/paper/library` | 论文库轻量摘要列表（不含正文/译文大字段、不含回收站记录） |
 | GET | `/api/paper/stats` | 论文库用量（篇数 / PDF 数 / 译文缓存条数） |
-| POST | `/api/paper/open` | 打开 PDF：原始字节 + `?hash=&name=`，按指纹去重，命中返回 `{reused:true}` |
+| POST | `/api/paper/open` | 打开 PDF：原始字节 + `?name=&folderId=&onDuplicate=`，服务端按 SHA-256 去重，命中返回 `{reused:true}` |
 | POST | `/api/paper/blocks` | 写入分块（`{id, hash, blocks, overrides}`），精读页消费同一份 |
 | POST | `/api/paper/translate` | 增量写译文（`[{text, zh}]`，按原文文本为 key） |
-| POST | `/api/paper/save` | 新建或更新论文（正文 / 精读 / 结构化 / 追问） |
+| POST | `/api/paper/save` | 新建或更新论文（正文 / 精读 / 结构化 / 追问；不改 `folder_id` 归类） |
 | GET | `/api/paper/get?id=` | 读取一篇论文的完整记录 |
-| POST | `/api/paper/delete` | 从论文库删除 |
+| POST | `/api/paper/delete` | 默认软删除进回收站（`hard:true` 直接物理删除，正常前端不走这里，请用 `/api/library/trash/purge`） |
+| GET | `/api/library/tree` / `/api/library/items` | 侧栏文件树数据 / 轻量摘要列表（支持 `q` 搜索、游标分页 `limit`/`cursor`） |
+| POST | `/api/library/precheck` / `/api/library/import-pdf` | 导入前按客户端 SHA-256 预检 / 正式导入 PDF 字节（服务端重算 SHA-256 权威去重，支持 `onDuplicate=keep\|move`、`targetPaperId` 补传） |
+| POST | `/api/library/folders/{create,update,move,delete}` | 文件夹新建 / 重命名改元数据 / 移动（防环） / 删除（`mode=promote` 默认子项上移） |
+| POST | `/api/library/items/move`、`/reorder`、`/meta` | 批量移动归类 / 手动插位排序（`orderedIds` + `moveIds` 跨目录白名单，非法整批回滚） / 改自定义标题与收藏（均不刷新 `updated_at`） |
+| GET/POST | `/api/library/tags`、`/tags/create`、`/tags/update`、`/tags/delete`、`/tags/set`、`/tags/assign` | 标签/专题多归属列表与增删改、精确替换与增量打标（`folder_id` 不受影响） |
+| POST | `/api/library/kg/scope` / `/api/library/kg/materialize` | 圈定范围生成知识子图与跨论文对比预览（不改原图） / 另存为独立专题图谱 |
+| POST | `/api/library/duplicates`、`/duplicates/preview`、`/merge` | 重复论文候选分组 / 逐字段合并方案预览 / 执行合并（先生成快照，副记录进回收站可恢复） |
+| GET/POST | `/api/library/structure/export` / `/api/library/structure/import` | 目录结构清单 JSON 导出 / 导入（`dryRun:true` 事务回滚预演，非破坏合并，未匹配不建空记录） |
+| GET/POST | `/api/library/backup/export`、`/backup/inspect`、`/backup/restore`、`/api/library/backups` | 导出完整 ZIP 备份 / 流式上传暂存并校验完整性（返回 `token`） / 凭 `token` 确认恢复（先生成 `before-restore` 安全包） / 本地快照列表 |
+| POST | `/api/library/opened` | 记录最近打开时间（只更新 `last_opened_at`，不刷新 `updated_at`） |
+| GET/POST | `/api/library/trash` | `GET` 列出回收站；`POST` 把 `paperIds` 移入回收站（软删除） |
+| POST | `/api/library/restore` / `/api/library/trash/purge` | 恢复（原目录不在则回顶层） / 彻底删除（先 `VACUUM INTO` 快照再清理 PDF 与行） |
+| GET/PUT | `/api/library/cover` | 读取 / 写入某篇论文的封面缓存（`paper_covers`） |
 | POST/GET | `/api/paper/pdf` | 保存 / 读取论文 PDF 原件 |
 | GET | `/api/translate/providers` | 翻译服务目录（不含任何密钥） |
 | GET | `/api/translate/config` | 当前翻译引擎与各服务商是否已存 Key（只回 `has_key`） |
@@ -292,7 +348,8 @@ data: {"type":"done","mode":"live"}
 ## 说明与边界
 
 - 服务只监听 `127.0.0.1`。模型配置在 `~/.paperlens/config.json`（API Key 与翻译 Key 都加密，不含明文）；论文库、图谱、PDF、每日快照都在 `~/.paperlens/data/`，可用 `PAPERLENS_DATA_DIR` 换位置。部署场景建议用 `PAPERLENS_API_KEY` 环境变量，不要落盘。
-- **数据层是一个 SQLite**：`~/.paperlens/data/papers.db` 里放着 `papers`（正文 / PDF 路径 / 分块 / 译文 / 精读 / 结构化 / 追问）、`tr_cache`（译文缓存）、`seg_cache`（AI 分段缓存）、`prefs`（界面偏好）。PDF 原件落在 `data/papers/<id>.pdf`。备份时把整个 `~/.paperlens/data/` 拷走即可。
+- **数据层是单个 SQLite（外加独立图谱库）**：`~/.paperlens/data/papers.db` 里放着 `papers`（正文 / PDF 路径 / 分块 / 译文 / 精读 / 结构化 / 追问，以及归类与元数据列 `folder_id`、`sort_order`、`custom_title`、`is_favorite`、`last_opened_at`、`deleted_at`、`pdf_filename`）、`paper_folders`（逻辑文件夹）、`paper_tags` / `paper_tag_links`（多对多标签/专题，幂等建表不升 `user_version`）、`paper_covers`（封面缓存）、`tr_cache`（译文缓存）、`seg_cache`（AI 分段缓存）、`prefs`（界面偏好）。库版本用 `user_version` 管理（当前 `2`），升级迁移前会在 `data/backups/` 自动做 `VACUUM INTO` 一致性快照。
+- **PDF 落盘名与展示名分离**：PDF 原件统一存在 `data/papers/`（文件名由系统按论文 ID 或 `<id>__...` 管理，原始用户文件名另存于 `pdf_filename` 字段）。系统内部存储名只供后端读写，前端只展示论文标题。整体备份优先用书架右上角「整理工具 ▾ → 统一备份与恢复…」（两阶段安全恢复并自动留档 `before-restore` 包）；手动拷贝整个 `~/.paperlens/data/` 则请先在停止服务或快照后进行。
 - 知识图谱仍然**一图一库**（`data/graphs/<id>.db`）：单图可独立导出/分享，单图损坏也不会拖累其它图。
 - 需要 **Node ≥ 22.5**（`node:sqlite` 的版本门槛）。Node 22.5–23.3 要加 `--experimental-sqlite`。
 - 仓库不跟踪任何含 Key 或本地数据的文件：`.gitignore` 已忽略 `data/config.json`、`data/graphs/`、`data/backups/`、`data/papers/`、`data/*.db`、`.env*`。如果不小心提交过 Key：仅删除文件不够，请立即轮换 Key 并清理 Git 历史（`git filter-repo`）。
@@ -320,7 +377,7 @@ npm run desktop
 - 启动成功后自动打开默认浏览器；
 - 窗口里显示运行状态、端口、数据目录和日志；
 - 窗口标题带版本号（如 `PaperLens v2.2.1 启动器`），窗口/任务栏图标复用 `assets/icon.png`；
-- 「信息」页介绍三个视图、运行环境（Electron / Chromium / Node / 平台）、数据目录与隐私说明，并提供项目主页与 README 入口；
+- 「信息」页介绍四个视图（书架 / 翻译 / 精读 / 图谱）、运行环境（Electron / Chromium / Node / 平台）、数据目录与隐私说明，并提供项目主页与 README 入口；
 - 点「停止」或关闭窗口，会停止由启动器启动的服务。
 
 打包：
@@ -361,16 +418,23 @@ git push origin v2.2.1
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 在 Ubuntu / macOS / Windows 三个平台跑同一套检查：
+`.github/workflows/ci.yml` 在 Ubuntu / macOS / Windows 三个平台（Node 24.x）跑 `npm run check` 与 `npm run smoke`。本地提交较大改动前建议把单元测试和视觉回归一起跑齐：
 
 ```bash
-npm run check   # 所有 js/mjs 的 node --check
-npm run smoke   # 临时数据目录启动服务，检查页面、配置、论文库、图谱与本地 vendor
+npm run check                 # 所有 js/mjs 的 node --check + 作用域 CSS 同步校验
+npm run test:library          # 文件夹/归类/SHA-256 导入/回收站/快照/内部名过滤（18 组）
+npm run smoke                 # 临时数据目录启动服务，检查页面、配置、论文库、归类与本地 vendor
+npm run check:visual          # 无头 Chrome 视觉与交互回归（53 项，自动隔离临时数据目录，不碰真实论文库）
+npm run test:translate-config # 翻译凭据加解密与迁移
+npm run test:ask-context      # 追问上下文与引用角标（24 项）
+npm run test:trim-paper       # 正文裁剪与范围（5 项）
+npm run test:usage-pricing    # 用量解析与费用估算（20 项）
+npm run test:outline          # 章节大纲与锚点（28 项）
 ```
 
 ## 快捷键
 
-- `Ctrl/Cmd + B`：展开 / 收起历史论文侧栏（翻译与精读页通用）
+- `Ctrl/Cmd + B`：展开 / 收起「论文库」文件树侧栏（翻译与精读页通用；书架与图谱页有自己的主区布局）
 - `Ctrl/Cmd + O`：在翻译视图中打开 PDF
 - `Ctrl/Cmd + K`：图谱视图聚焦搜索框
 - `Ctrl/Cmd + Enter`：开始 / 停止精读

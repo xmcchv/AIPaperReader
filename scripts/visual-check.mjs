@@ -15,6 +15,9 @@ const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applic
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = `http://127.0.0.1:${PORT}/`;
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-visual-'));
+const homeDir = path.join(profile, 'home');
+const dataDir = path.join(profile, 'data');
+const chromeDir = path.join(profile, 'chrome');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const failures = [];
@@ -29,13 +32,19 @@ function assert(name, ok, detail = '') {
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server', 'index.mjs')], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), PAPERLENS_CONFIG: path.join(profile, 'config.json') },
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    PAPERLENS_CONFIG: path.join(profile, 'config.json'),
+    PAPERLENS_HOME: homeDir,
+    PAPERLENS_DATA_DIR: dataDir,
+  },
   stdio: 'ignore',
 });
 const chrome = spawn(CHROME, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--hide-scrollbars',
   '--force-device-scale-factor=1', '--window-size=1440,900',
-  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`, 'about:blank',
+  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${chromeDir}`, 'about:blank',
 ], { stdio: 'ignore' });
 
 let ws;
@@ -52,6 +61,23 @@ try {
     await sleep(150);
   }
   if (!ready) throw new Error('本地服务或 Chrome 调试端口未就绪');
+
+  // 预置 2 篇不同哈希的 PDF 论文到顶层书架，让切换/精读联动用例真正执行而不是跳过
+  const samplePdf = fs.readFileSync(path.join(ROOT, 'public', 'sample', 'example.pdf'));
+  const seedBytes = [
+    samplePdf,
+    Buffer.concat([samplePdf, Buffer.from('\n% visual-check-second-paper\n')]),
+  ];
+  const seedIds = [];
+  for (let i = 0; i < seedBytes.length; i += 1) {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/paper/open?name=visual-seed-${i + 1}.pdf`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/pdf' },
+      body: seedBytes[i],
+    }).then((x) => x.json());
+    if (!r.ok && !r.paperId && !r.paper?.id) throw new Error(`预置 PDF 失败：${JSON.stringify(r)}`);
+    seedIds.push(r.paperId || r.paper?.id);
+  }
 
   const target = await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' }).then((r) => r.json());
   ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -120,7 +146,27 @@ try {
   const parsed = JSON.parse(state);
   assert('主题状态生效', parsed.skin === 'liquid' && parsed.theme === 'dark' && parsed.palette === 'classic', state);
 
-  // 1. 布局 token 单向数据流：收缩后三处高度一致
+  // 0. 新用户默认进入书架视图：书架可见、侧栏隐藏、顶层书架渲染出预置论文卡片
+  const shelfReady = await waitFor(`document.querySelectorAll('#shelf-papers-host .shelf-card').length >= 2`);
+  const shelfDefault = JSON.parse(await evaluate(`JSON.stringify({
+    view: document.body.dataset.view,
+    shelfHidden: document.getElementById('view-shelf')?.hidden,
+    sidebarDisplay: getComputedStyle(document.getElementById('sidebar')).display,
+    shelfNavActive: document.querySelector('#view-shelf .app-switch button.active')?.dataset.view || '',
+    cards: document.querySelectorAll('#shelf-papers-host .shelf-card').length,
+    treeItems: document.querySelectorAll('#historyList .hitem').length,
+  })`));
+  assert('新用户默认进入书架视图', shelfReady && shelfDefault.view === 'shelf' && !shelfDefault.shelfHidden && shelfDefault.sidebarDisplay === 'none', JSON.stringify(shelfDefault));
+  assert('书架与侧栏树共享同一批论文', shelfDefault.cards >= 2 && shelfDefault.treeItems >= 2 && shelfDefault.shelfNavActive === 'shelf', JSON.stringify(shelfDefault));
+
+  // 1. 布局 token 单向数据流：收缩后三处高度一致（切到翻译视图让侧栏可见可滚动）
+  await evaluate(`(() => {
+    window.paperlens.setView('translate');
+    window.paperlens.applySidebar?.(true);
+    window.paperlens.setSideTab?.('library');
+    return true;
+  })()`);
+  await sleep(350);
   const layout = JSON.parse(await evaluate(`(async () => {
     const t = document.querySelector('.history') || document.querySelector('.cards');
     let spacer = null;
@@ -207,6 +253,8 @@ try {
   const history = JSON.parse(await evaluate(`(async () => {
     window.paperlens.setView('translate');
     await new Promise(r => setTimeout(r, 300));
+    const at = document.getElementById('autoTranslate');
+    if (at) at.checked = false; // 视觉回归不发起外部自动翻译请求
     const loading = document.getElementById('translate-loading');
     const items = [...document.querySelectorAll('#historyList .hitem')];
     if (items.length < 2) return JSON.stringify({ skip: true });
@@ -264,6 +312,78 @@ try {
   })()`));
   assert('精读页点击不跳翻译页', independent.viewAfter === 'paper', JSON.stringify(independent));
   assert('精读页选中态独立更新', independent.skip || (independent.paperIdAfter === independent.tid && independent.activeAfter === independent.tid), JSON.stringify(independent));
+
+  // 9b. 书架文件夹 CRUD、归类移动不改 updated_at、列表视图切换与软删除/恢复闭环
+  const shelfFlow = JSON.parse(await evaluate(`(async () => {
+    const post = (p, body) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+    const { refresh, libraryState } = await import('/library/store.js');
+    const { movePapers, updateMeta } = await import('/library/store.js');
+    const f = (await post('/api/library/folders/create', { name: '视觉回归专题' })).folder;
+    await refresh({ force: true });
+    window.paperlens.openShelfFolder(f.id);
+    await new Promise(r => setTimeout(r, 200));
+    const crumbInFolder = document.getElementById('shelf-breadcrumb')?.textContent || '';
+
+    const papers = libraryState.papers.filter(p => !p.deletedAt);
+    const targetId = papers[0].id;
+    const beforeTs = libraryState.papers.find(p => p.id === targetId).updatedAt;
+    await movePapers([targetId], f.id);
+    await refresh({ force: true });
+    const afterMove = libraryState.papers.find(p => p.id === targetId);
+    await updateMeta({ id: targetId, favorite: true });
+    const favState = libraryState.papers.find(p => p.id === targetId)?.favorite;
+
+    window.paperlens.setView('shelf');
+    window.paperlens.openShelfFolder(null);
+    await new Promise(r => setTimeout(r, 250));
+    const folderCardShown = Boolean(document.querySelector('[data-folder-open="' + f.id + '"]'));
+    document.querySelector('[data-shelf-view="list"]')?.click();
+    await new Promise(r => setTimeout(r, 150));
+    const listRows = document.querySelectorAll('#shelf-papers-host .shelf-table .shelf-row:not(.shelf-row-head)').length;
+    document.querySelector('[data-shelf-view="grid"]')?.click();
+
+    // 回收站：移入后树不可见，恢复后回来
+    const trashedOther = papers.find(p => p.id !== targetId).id;
+    await post('/api/library/trash', { paperIds: [trashedOther] });
+    await refresh({ force: true });
+    const goneFromActive = !libraryState.papers.some(p => p.id === trashedOther);
+    const trashView = await fetch('/api/library/trash').then(r => r.json());
+    const inTrash = trashView.papers.some(p => p.id === trashedOther);
+    await post('/api/library/restore', { paperIds: [trashedOther] });
+    await refresh({ force: true });
+    const backAfterRestore = libraryState.papers.some(p => p.id === trashedOther);
+
+    // 清理：论文移回顶层、删除文件夹
+    await movePapers([targetId], null);
+    await post('/api/library/folders/delete', { id: f.id, mode: 'promote' });
+    await refresh({ force: true });
+    window.paperlens.setView('paper');
+
+    return JSON.stringify({
+      crumbInFolder, afterFolder: afterMove.folderId === f.id, tsUnchanged: afterMove.updatedAt === beforeTs,
+      favState, folderCardShown, listRows, goneFromActive, inTrash, backAfterRestore,
+    });
+  })()`));
+  assert('书架文件夹导航与归类移动不改时间', shelfFlow.crumbInFolder.includes('视觉回归专题') && shelfFlow.afterFolder && shelfFlow.tsUnchanged, JSON.stringify(shelfFlow));
+  assert('收藏与文件列表切换生效', shelfFlow.favState && shelfFlow.folderCardShown && shelfFlow.listRows >= 1, JSON.stringify(shelfFlow));
+  assert('回收站软删除与恢复闭环', shelfFlow.goneFromActive && shelfFlow.inTrash && shelfFlow.backAfterRestore, JSON.stringify(shelfFlow));
+
+  // 9c. 设置弹窗包含「书架与启动」页签且可正常打开
+  const shelfSettings = JSON.parse(await evaluate(`(async () => {
+    const { openUnifiedSettings, closeUnifiedSettings } = await import('/appearance.js');
+    openUnifiedSettings('shelf');
+    await new Promise(r => setTimeout(r, 80));
+    const tabBtn = document.querySelector('[data-settings-tab="shelf"]');
+    const panel = document.querySelector('[data-settings-panel="shelf"]');
+    const out = {
+      tabText: tabBtn?.textContent || '',
+      panelVisible: Boolean(panel && !panel.hidden && panel.querySelector('#pref-startup-view')),
+      startupVal: panel?.querySelector('#pref-startup-view')?.value || '',
+    };
+    closeUnifiedSettings();
+    return JSON.stringify(out);
+  })()`));
+  assert('书架与启动设置页签可用', shelfSettings.tabText.includes('书架') && shelfSettings.panelVisible, JSON.stringify(shelfSettings));
 
   // 10. 三视图切换选中态 + 右侧译文栏开关
   const navUi = JSON.parse(await evaluate(`(async () => {
@@ -367,7 +487,7 @@ try {
     const cs = (el) => getComputedStyle(el);
     const accent = cs(document.documentElement).getPropertyValue('--accent').trim();
     const out = { accent, views: {} };
-    for (const view of ['translate', 'paper', 'kg']) {
+    for (const view of ['shelf', 'translate', 'paper', 'kg']) {
       window.paperlens.setView(view);
       await new Promise(r => requestAnimationFrame(r));
       const root = document.getElementById('view-' + view);
@@ -395,12 +515,12 @@ try {
   const v = topbar.views;
   assert('翻译与精读品牌文字颜色一致', v.translate.strongColor && v.translate.strongColor === v.paper.strongColor && v.translate.smallColor === v.paper.smallColor, JSON.stringify({ t: v.translate, p: v.paper }));
   assert('翻译与精读品牌图标为同规格 SVG', v.translate.svg && v.paper.svg && v.translate.svg.viewBox === v.paper.svg.viewBox && v.translate.svg.w === v.paper.svg.w && v.translate.svg.h === v.paper.svg.h && v.translate.svg.box[0] === v.translate.svg.box[1] && v.paper.svg.box[0] === v.paper.svg.box[1], JSON.stringify({ t: v.translate.svg, p: v.paper.svg }));
-  const swSizes = ['translate', 'paper', 'kg'].map((k) => `${v[k].sw.w}x${v[k].sw.h}`);
-  const btnSizes = ['translate', 'paper', 'kg'].map((k) => v[k].btns.map((b) => `${b.w}x${b.h}`).join(','));
-  assert('三视图 app-switch 尺寸一致', new Set(swSizes).size === 1 && new Set(btnSizes).size === 1, JSON.stringify({ swSizes, btnSizes }));
-  const activeColors = ['translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => b.active)?.color);
-  const inactiveColors = ['translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => !b.active)?.color);
-  assert('三视图选中按钮文字变色', activeColors.every(Boolean) && new Set(activeColors).size === 1 && activeColors[0] !== inactiveColors[0], JSON.stringify({ activeColors, inactiveColors }));
+  const swSizes = ['shelf', 'translate', 'paper', 'kg'].map((k) => `${v[k].sw.w}x${v[k].sw.h}`);
+  const btnSizes = ['shelf', 'translate', 'paper', 'kg'].map((k) => v[k].btns.map((b) => `${b.w}x${b.h}`).join(','));
+  assert('四视图 app-switch 尺寸一致', new Set(swSizes).size === 1 && new Set(btnSizes).size === 1, JSON.stringify({ swSizes, btnSizes }));
+  const activeColors = ['shelf', 'translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => b.active)?.color);
+  const inactiveColors = ['shelf', 'translate', 'paper', 'kg'].map((k) => v[k].btns.find((b) => !b.active)?.color);
+  assert('四视图选中按钮文字变色', activeColors.every(Boolean) && new Set(activeColors).size === 1 && activeColors[0] !== inactiveColors[0], JSON.stringify({ activeColors, inactiveColors }));
 
   // 13. 精读 / 追问公式容错与联网引用角标
   const math = JSON.parse(await evaluate(`(async () => {
@@ -547,6 +667,287 @@ try {
     && prompts.savedLimit === 160000 && prompts.reset.startsWith('你是一位顶级论文精读导师')
     && prompts.resetCustomCount === 0 && prompts.resetScope === 'through_conclusion'
     && prompts.resetMode === 'continuous' && prompts.synced && prompts.selectSynced, JSON.stringify(prompts));
+
+  // 17. 阶段 2/3 收尾与扩展：对话框焦点圈闭/归还、pickFolder 内联新建与祖先禁用、手动插位、树键盘、整理工具入口、窄屏与双主题
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Page.bringToFront');
+  const dlgA11y = JSON.parse(await evaluate(`(async () => {
+    const { confirmAction, pickFolder } = await import('/library/dialogs.js');
+    const post = (p, body) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+    window.paperlens.setView('shelf');
+    window.paperlens.openShelfFolder(null);
+    await new Promise(r => setTimeout(r, 250));
+
+    const trigger = document.getElementById('shelf-btn-tools');
+    trigger.focus();
+    window.__vcConfirmPromise = confirmAction({ title: '焦点归还测试', message: '正文', confirmText: '继续', cancelText: '取消', danger: true });
+    await new Promise(r => setTimeout(r, 60));
+    const dlg = document.querySelector('dialog.lib-dialog[open]');
+    if (!dlg) return JSON.stringify({ err: 'confirmAction 未打开' });
+    const focusables = [...dlg.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => el.getClientRects().length > 0);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const activeInDialog = dlg.contains(document.activeElement);
+    // Tab 在最后一个元素上循环到第一个
+    last.focus();
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const tabWrapsFirst = document.activeElement === first;
+    // Shift+Tab 在第一个元素上循环到最后一个
+    first.focus();
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    const shiftTabWrapsLast = document.activeElement === last;
+    const ariaModal = dlg.getAttribute('aria-modal');
+    dlg.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await new Promise(r => setTimeout(r, 50));
+    const closedAndRemoved = !document.querySelector('dialog.lib-dialog[open]');
+    const focusReturned = document.activeElement === trigger;
+
+    // pickFolder：祖先禁用 + 内联新建
+    const storeMod = await import('/library/store.js');
+    const pDir = (await post('/api/library/folders/create', { name: 'vc父目录' })).folder;
+    const pKid = (await post('/api/library/folders/create', { name: 'vc子目录', parentId: pDir.id })).folder;
+    await storeMod.refresh({ force: true });
+    const pickP = pickFolder({ title: '移动文件夹', disabledCheck: (fid) => fid !== pDir.id });
+    await new Promise(r => setTimeout(r, 80));
+    const pdlg = document.querySelector('.lib-picker-dialog[open]');
+    const searchFocused = document.activeElement?.id === 'lib-picker-search';
+    const parentRadio = pdlg?.querySelector('input[data-pick-value="' + pDir.id + '"]');
+    const parentDisabled = Boolean(parentRadio?.disabled);
+    pdlg?.querySelector('#lib-picker-new-btn')?.click();
+    await new Promise(r => setTimeout(r, 20));
+    const input = pdlg?.querySelector('#lib-picker-new-input');
+    const formShown = Boolean(input && !pdlg.querySelector('#lib-picker-new-form').hidden);
+    input.value = 'vc内联新建目录';
+    pdlg?.querySelector('#lib-picker-new-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 200));
+    const radiosAfter = [...(pdlg?.querySelectorAll('input[name="lib-pick-target"]') || [])];
+    const newChecked = radiosAfter.find(r => r.checked && pdlg.querySelector('label') && r.closest('label')?.textContent.includes('vc内联新建目录'));
+    pdlg?.close();
+    await pickP;
+
+    window.__vcDirs = { pDir, pKid };
+    return JSON.stringify({ activeInDialog, tabWrapsFirst, shiftTabWrapsLast, ariaModal, closedAndRemoved, focusReturned, searchFocused, parentDisabled, formShown, inlineCreatedAndSelected: Boolean(newChecked) });
+  })()`));
+  assert('对话框焦点圈闭与关闭焦点归还',
+    dlgA11y.activeInDialog && dlgA11y.tabWrapsFirst && dlgA11y.shiftTabWrapsLast && dlgA11y.ariaModal === 'true' && dlgA11y.closedAndRemoved && dlgA11y.focusReturned,
+    JSON.stringify(dlgA11y));
+  assert('位置选择器祖先禁用、搜索自动聚焦与内联新建选中',
+    dlgA11y.searchFocused && dlgA11y.parentDisabled && dlgA11y.formShown && dlgA11y.inlineCreatedAndSelected,
+    JSON.stringify(dlgA11y));
+
+  // 18. 手动拖拽插位排序：真实 DragEvent dragstart/dragover/drop 改顺序并持久化
+  const manualInsert = JSON.parse(await evaluate(`(async () => {
+    const post = (p, body) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+    const store = await import('/library/store.js');
+    const folder = (await post('/api/library/folders/create', { name: 'vc插位排序箱' })).folder;
+    const basePdf = await fetch('/sample/example.pdf').then(r => r.arrayBuffer());
+    const itemIds = [];
+    for (let i = 0; i < 3; i += 1) {
+      const bytes = new Uint8Array(basePdf.byteLength + 24);
+      bytes.set(new Uint8Array(basePdf), 0);
+      const suffix = new TextEncoder().encode('\\n% vc-drag-seed-' + i + '-' + Date.now() + '\\n');
+      bytes.set(suffix.subarray(0, Math.min(suffix.length, 24)), basePdf.byteLength);
+      const imp = await fetch('/api/library/import-pdf?name=vc-drag-' + i + '.pdf&folderId=' + encodeURIComponent(folder.id), {
+        method: 'POST', headers: { 'content-type': 'application/pdf' }, body: bytes,
+      }).then(r => r.json());
+      itemIds.push(imp.paperId);
+      window.__vcImpDebug = (window.__vcImpDebug || []).concat([imp]);
+    }
+    await store.refresh({ force: true });
+    const items = itemIds.map(id => store.libraryState.papers.find(p => p.id === id)).filter(Boolean);
+
+    const sortSel = document.getElementById('shelf-sort');
+    sortSel.value = 'manual';
+    sortSel.dispatchEvent(new Event('change', { bubbles: true }));
+    const scopeSel = document.getElementById('shelf-scope');
+    scopeSel.value = 'folder';
+    scopeSel.dispatchEvent(new Event('change', { bubbles: true }));
+    const searchEl = document.getElementById('shelf-search');
+    searchEl.value = '';
+    searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+    const filterSel = document.getElementById('shelf-filter');
+    filterSel.value = '';
+    filterSel.dispatchEvent(new Event('change', { bubbles: true }));
+    window.paperlens.openShelfFolder(folder.id);
+    document.querySelector('[data-shelf-view="grid"]')?.click();
+    await new Promise(r => setTimeout(r, 250));
+
+    const cards = [...document.querySelectorAll('#shelf-papers-host [data-card-paper]')];
+    if (cards.length < 3) {
+      const inBox = store.libraryState.papers.filter(p => p.folderId === folder.id).map(p => p.id);
+      return JSON.stringify({ err: '卡片数不足', n: cards.length, inBox, items: itemIds, imps: (window.__vcImpDebug || []).map(x => ({ ok: x.ok, pid: x.paperId, err: x.error, status: x.status })), currentCrumb: document.getElementById('shelf-breadcrumb')?.textContent });
+    }
+    const orderedIds = () => store.libraryState.papers.filter(p => p.folderId === folder.id).sort((a, b) => a.sortOrder - b.sortOrder).map(p => p.id);
+    const beforeOrder = orderedIds();
+    const draggedId = beforeOrder[2];
+    const targetId = beforeOrder[0];
+    const src = document.querySelector('#shelf-papers-host [data-card-paper="' + draggedId + '"]');
+    const dst = document.querySelector('#shelf-papers-host [data-card-paper="' + targetId + '"]');
+    const dt = new DataTransfer();
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    const r = dst.getBoundingClientRect();
+    const x = r.left + r.width * 0.2;
+    const y = r.top + r.height * 0.3;
+    dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+    const indicatorShown = dst.classList.contains('lib-insert-before') || dst.classList.contains('lib-insert-after');
+    dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+    await new Promise(r2 => setTimeout(r2, 350));
+    await store.refresh({ force: true });
+    const afterOrder = orderedIds();
+    const serverItems = await fetch('/api/library/items?folderId=' + encodeURIComponent(folder.id) + '&sort=manual&limit=50').then(r2 => r2.json());
+    return JSON.stringify({
+      indicatorShown,
+      beforeOrder,
+      afterOrder,
+      movedToFront: afterOrder[0] === draggedId,
+      serverFirstMatches: serverItems.papers?.find(p => p.sortOrder === Math.min(...afterOrder.map(() => 0))) ? true : (serverItems.papers?.slice().sort((a,b)=>a.sortOrder-b.sortOrder)[0]?.id === draggedId),
+    });
+  })()`));
+  assert('手动拖拽插位显示指示条并持久化新顺序',
+    manualInsert.indicatorShown && manualInsert.movedToFront && manualInsert.serverFirstMatches && manualInsert.afterOrder[0] === manualInsert.beforeOrder[2],
+    JSON.stringify(manualInsert));
+
+  // 19. 树键盘：ArrowUp/Down、ArrowRight/Left 展开收起、roving tabindex、标签分组
+  const treeKb = JSON.parse(await evaluate(`(async () => {
+    const { pDir } = window.__vcDirs || {};
+    await fetch('/api/library/tags/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'vc标签分组验证' }) });
+    const store = await import('/library/store.js');
+    await store.refresh({ force: true });
+    window.paperlens.setView('translate');
+    window.paperlens.applySidebar?.(true);
+    window.paperlens.setSideTab?.('library');
+    await new Promise(r => setTimeout(r, 250));
+
+    const openDlgsBefore = [...document.querySelectorAll('dialog[open]')];
+    for (const d of openDlgsBefore) d.close();
+    window.paperlens.setView('translate');
+    window.paperlens.applySidebar?.(true);
+    window.paperlens.setSideTab?.('library');
+    await new Promise(r => setTimeout(r, 200));
+
+    const box = document.getElementById('historyList');
+    const folderRow = box.querySelector('[data-tree-key="folder:' + pDir.id + '"]');
+    if (!folderRow) return JSON.stringify({ err: '找不到测试文件夹树节点' });
+    const recentNode = box.querySelector('[data-tree-key="recent"]');
+    recentNode?.focus({ preventScroll: true });
+    folderRow.focus({ preventScroll: true });
+    const sameNodeImmediate = document.activeElement === folderRow;
+    const keyMatches = box.querySelectorAll('[data-tree-key="folder:' + pDir.id + '"]').length;
+    const focusedRow = box.querySelector('[data-tree-key="folder:' + pDir.id + '"]');
+    const activeKeyImmediate = document.activeElement?.dataset?.treeKey || '';
+    const rowTabImmediate = focusedRow?.tabIndex;
+    const rectsImmediate = folderRow.getClientRects().length;
+    const tabIndexSync = focusedRow?.tabIndex === 0 && document.activeElement === focusedRow && [...box.querySelectorAll('[data-tree-key]')].every(el => (el === focusedRow ? el.tabIndex === 0 : el.tabIndex === -1));
+
+    folderRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 80));
+    const expandedAfterRight = folderRow.getAttribute('aria-expanded') === 'true' || box.querySelector('[data-tree-key="folder:' + pDir.id + '"]')?.getAttribute('aria-expanded') === 'true';
+    // ArrowDown 移到下一个可见节点
+    const cur = box.querySelector('[data-tree-key="folder:' + pDir.id + '"]');
+    cur.focus();
+    cur.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 40));
+    const movedFocusKey = document.activeElement?.dataset?.treeKey || '';
+    const nextKey = box.querySelector('[data-tree-key="' + CSS.escape(movedFocusKey || '__none__') + '"]')?.dataset.treeKey;
+    // ArrowLeft 收起（若焦点在子级则回父级）
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 60));
+
+    return JSON.stringify({
+      tabIndexSync,
+      expandedAfterRight,
+      movedToOtherNode: Boolean(movedFocusKey && movedFocusKey !== 'folder:' + pDir.id),
+      tagSectionShown: Boolean(box.querySelector('[data-node-tags] [data-tag-node]')),
+      tagHeaderText: box.querySelector('.lib-tree-tags-head')?.textContent || '',
+    });
+  })()`));
+  assert('论文库树 roving tabindex、方向键导航与标签分组',
+    treeKb.tabIndexSync && treeKb.expandedAfterRight && treeKb.movedToOtherNode && treeKb.tagSectionShown && treeKb.tagHeaderText.includes('vc标签') === false && treeKb.tagHeaderText.includes('专题 / 标签'),
+    JSON.stringify(treeKb));
+
+  // 20. 整理工具四个弹窗 + 专题知识子图弹窗可打开并关闭
+  const toolsDialogs = JSON.parse(await evaluate(`(async () => {
+    window.paperlens.setView('shelf');
+    await new Promise(r => setTimeout(r, 150));
+    const results = {};
+    for (const tool of ['tags', 'duplicates', 'backup']) {
+      document.getElementById('shelf-tools-menu').hidden = false;
+      document.querySelector('[data-shelf-tool="' + tool + '"]').click();
+      for (let i = 0; i < 30 && !document.querySelector('dialog[open]'); i++) await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 150));
+      const openDlg = [...document.querySelectorAll('dialog[open]')].pop();
+      results[tool] = Boolean(openDlg && openDlg.classList.contains('lib-dialog'));
+      openDlg?.close();
+      await new Promise(r => setTimeout(r, 60));
+    }
+    // 结构导出（拦截下载为直接读取 blob 或跳过点击下载，验证入口存在与导出函数可执行）
+    const { exportStructureFlow } = await import('/library/research-tools.js');
+    results.structureModuleLoaded = typeof exportStructureFlow === 'function';
+
+    // KG 专题子图弹窗
+    window.paperlens.setView('kg');
+    await new Promise(r => setTimeout(r, 200));
+    document.getElementById('kg-btn-scope')?.click();
+    await new Promise(r => setTimeout(r, 100));
+    const scopeDlg = document.getElementById('kg-scope-dialog');
+    results.kgScopeDialogOpen = Boolean(scopeDlg?.open);
+    scopeDlg?.close();
+    return JSON.stringify(results);
+  })()`));
+  assert('整理工具（标签/查重合并/备份恢复）与专题子图弹窗可打开',
+    toolsDialogs.tags && toolsDialogs.duplicates && toolsDialogs.backup && toolsDialogs.structureModuleLoaded && toolsDialogs.kgScopeDialogOpen,
+    JSON.stringify(toolsDialogs));
+
+  // 21. 窄屏（960px / 760px）书架网格与文件列表双模式均无页面横向溢出 + 浅/深主题切换样式正常
+  const narrowChecks = [];
+  const narrowDetail = [];
+  for (const mode of ['grid', 'list']) {
+    for (const width of [960, 760]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`(async () => {
+        window.paperlens.setView('shelf');
+        window.paperlens.openShelfFolder(null);
+        document.querySelector('[data-shelf-view="${mode}"]')?.click();
+      })()`);
+      await sleep(220);
+      const info = JSON.parse(await evaluate(`JSON.stringify({
+        width: innerWidth,
+        mode: '${mode}',
+        scrollWidth: document.documentElement.scrollWidth,
+        toolbarVisible: Boolean(document.querySelector('.shelf-toolbar')?.getClientRects().length),
+      })`));
+      narrowChecks.push(info.scrollWidth <= info.width + 1 && info.toolbarVisible);
+      if (!narrowChecks[narrowChecks.length - 1]) {
+        narrowDetail.push(JSON.stringify(await evaluate(`(() => {
+          const bad = [...document.querySelectorAll('body *')].filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 1)
+            .slice(0, 6).map(el => ({ tag: el.tagName, cls: String(el.className).slice(0,40), id: el.id, right: Math.round(el.getBoundingClientRect().right), w: Math.round(el.getBoundingClientRect().width) }));
+          return { info: ${JSON.stringify(info)}, bad };
+        })()`)));
+      }
+    }
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(150);
+  assert('窄屏 960px / 760px 网格与列表均无横向溢出', narrowChecks.every(Boolean), narrowDetail.join(' | ') || JSON.stringify(narrowChecks));
+
+  const themeSwitch = JSON.parse(await evaluate(`(async () => {
+    const root = document.documentElement;
+    const before = root.dataset.theme || '';
+    const target = before === 'dark' ? 'light' : 'dark';
+    const btn = document.querySelector('#view-shelf [data-topbar-theme], #view-kg [data-topbar-theme], [data-topbar-theme]');
+    if (btn) btn.click();
+    else root.dataset.theme = target;
+    await new Promise(r => setTimeout(r, 80));
+    const mid = root.dataset.theme;
+    const bgMid = getComputedStyle(document.querySelector('.shelf-main, #view-shelf, body')).backgroundColor;
+    // 再切一次确保可往返
+    if (btn) btn.click();
+    else root.dataset.theme = before;
+    await new Promise(r => setTimeout(r, 80));
+    return JSON.stringify({ before, mid, changed: mid !== before && mid === target, bgMid, restored: root.dataset.theme === before });
+  })()`));
+  assert('书架浅/深主题切换生效且可恢复', themeSwitch.changed && Boolean(themeSwitch.bgMid) && themeSwitch.restored, JSON.stringify(themeSwitch));
 
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {

@@ -11,6 +11,9 @@ import {
   isUnifiedSettingsOpen, registerSettingsTab, setAppearance, toggleColorMode,
 } from '../appearance.js';
 import { headingMatchScore } from '../pdfview.js';
+import { libraryState, refresh as refreshLibraryStore, markOpened } from '../library/store.js';
+import { importOnePdf, getImportPlacement, resolveImportFolder } from '../library/import.js';
+import { setActiveTrashCleaner } from '../library/actions.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -183,6 +186,17 @@ function setBusy(text) {
   if (switchingFromHistory && el.loadingText) el.loadingText.textContent = text;
 }
 
+const liveTrChannel = 'BroadcastChannel' in window ? new BroadcastChannel('paperlens-translate-live') : null;
+let lastLiveTrEmit = 0;
+function emitLiveTranslateProgress(force = false) {
+  const now = Date.now();
+  if (!force && now - lastLiveTrEmit < 300) return;
+  lastLiveTrEmit = now;
+  const detail = { docId: state.docId || '', active: prog.active, done: prog.done, total: prog.total, ts: now };
+  window.dispatchEvent(new CustomEvent('paperlens:translateprogress', { detail }));
+  try { liveTrChannel?.postMessage(detail); } catch { /* ignore */ }
+}
+
 function progressStart(n) {
   prog.active++;
   prog.total += n;
@@ -192,6 +206,7 @@ function progressStart(n) {
   }
   el.progressWrap.hidden = false;
   progressPaint();
+  emitLiveTranslateProgress(true);
 }
 function progressTick(n) {
   prog.done += n;
@@ -201,6 +216,7 @@ function progressEnd() {
   prog.active--;
   if (prog.active <= 0) {
     prog.active = 0;
+    emitLiveTranslateProgress(true);
     prog.hideTimer = setTimeout(() => {
       el.progressWrap.hidden = true;
       prog.total = 0;
@@ -213,6 +229,7 @@ function progressPaint() {
   const pct = prog.total ? Math.round((prog.done / prog.total) * 100) : 0;
   el.progressBar.style.width = pct + '%';
   el.progressText.textContent = `翻译中 ${Math.min(prog.done, prog.total)}/${prog.total}`;
+  emitLiveTranslateProgress(false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -370,253 +387,92 @@ function applySidebar(open, { persist = true } = {}) {
   if (state.sidebarOpen) refreshHistory();
 }
 
-/** 翻译/保存后异步刷新列表：合并短时间内的多次改动，避免反复重建 DOM */
+window.addEventListener('paperlens:sidebarchange', (ev) => {
+  const open = Boolean(ev.detail?.open);
+  if (open !== state.sidebarOpen) applySidebar(open, { persist: false });
+});
+
+/** 翻译/保存后异步刷新共享论文库摘要：合并短时间内的多次改动 */
 function scheduleHistoryRefresh(delay = 900) {
   clearTimeout(historyTimer);
   historyTimer = setTimeout(() => {
     historyTimer = 0;
-    if (state.sidebarOpen) refreshHistory();
+    refreshHistory();
   }, delay);
 }
 
+/** 列表 DOM 归共享侧栏文件树（library/tree-view.js）所有，这里只刷新共享 Store 数据 */
 async function refreshHistory() {
-  // 切换文档时可能连着触发多次：在飞的请求结束后补跑一次，保证高亮跟着最新状态
-  if (state.historyLoading) {
-    historyPending = true;
-    return;
-  }
-  state.historyLoading = true;
   try {
-    const list = await listProjects();
-    // 服务没起来时 list 为 null：保留旧列表，别让侧栏突然空掉
-    if (list) {
-      state.history = list;
-      renderHistory();
-    }
-  } finally {
-    state.historyLoading = false;
-    if (historyPending) {
-      historyPending = false;
-      refreshHistory();
-    }
+    await refreshLibraryStore({ force: true });
+  } catch {
+    /* 离线或服务未就绪时保留现有缓存 */
   }
 }
 
 function renderHistory() {
-  const box = el.historyList;
-  if (!box) return;
-  const all = state.history;
-  if (el.historyCount) el.historyCount.textContent = String(all.length);
-
-  const q = state.historyFilter.trim().toLowerCase();
-  const items = q ? all.filter((h) => (h.name || '').toLowerCase().includes(q)) : all;
-
-  box.innerHTML = '';
-  if (!items.length) {
-    const empty = document.createElement('div');
-    empty.className = 'history-empty';
-    empty.innerHTML = q
-      ? '<strong>没有匹配的文档</strong>换个关键词试试'
-      : '<strong>还没有历史文档</strong>打开一篇 PDF，翻译或调整分段后<br/>就会出现在这里，下次点一下接着读';
-    box.appendChild(empty);
-    return;
-  }
-
-  for (const h of items) box.appendChild(historyItem(h));
+  window.paperlens?.refreshLibraryTree?.();
 }
 
-// 共享历史列表只在高亮上区分视图：切视图或精读页换了论文时重绘
-window.addEventListener('paperlens:viewchange', renderHistory);
-window.addEventListener('paperlens:paperchange', renderHistory);
+// 共享侧栏树自己监听 viewchange / paperchange / Store 订阅重绘高亮，这里不再重复写 DOM
 
-function historyItem(h) {
-  const confirming = state.historyConfirm === h.id;
-  // 列表内容共享，但选中态按当前视图各自取：
-  // 翻译页看 state.docId，精读页看 state.paperId，互不覆盖。
-  const activeId = isActive()
-    ? state.docId
-    : (window.paperlens?.getPaperId?.() || '');
-  const active = h.id === activeId;
-  const loading = isActive() && h.id === state.switchingDocId;
-  const row = document.createElement('div');
-  row.className =
-    'hitem' + (active ? ' active' : '') + (loading ? ' loading' : '') + (confirming ? ' confirming' : '');
-  row.dataset.id = h.id;
-  row.setAttribute('role', 'listitem');
-  row.tabIndex = 0;
-  if (active) row.setAttribute('aria-current', 'true');
-
-  const title = document.createElement('div');
-  title.className = 'hitem-title';
-  title.textContent = h.name || '未命名文档';
-  title.title = h.name || '';
-  row.appendChild(title);
-
-  const meta = document.createElement('div');
-  meta.className = 'hitem-meta';
-  const parts = [];
-  if (h.pages) parts.push(`${h.pages} 页`);
-  if (h.translations) parts.push(`${h.translations} 段译文`);
-  const rt = relTime(h.updatedAt);
-  if (rt) parts.push(rt);
-  parts.forEach((text, i) => {
-    if (i) {
-      const sep = document.createElement('span');
-      sep.className = 'sep';
-      sep.textContent = '·';
-      meta.appendChild(sep);
-    }
-    const sp = document.createElement('span');
-    sp.textContent = text;
-    meta.appendChild(sp);
-  });
-  if (!h.hasPdf) {
-    const badge = document.createElement('span');
-    badge.className = 'hbadge';
-    badge.textContent = '无 PDF';
-    badge.title = '这篇只存了分段与译文；重新打开同名 PDF 即可接着读';
-    meta.appendChild(badge);
-  }
-  if (loading) {
-    const mark = document.createElement('span');
-    mark.className = 'hloading';
-    mark.textContent = '加载中…';
-    meta.appendChild(mark);
-  }
-  row.appendChild(meta);
-
-  if (confirming) {
-    // 二次确认：整篇的分段、译文和 PDF 一起删，误点代价太大
-    const bar = document.createElement('div');
-    bar.className = 'hitem-confirm';
-    const tip = document.createElement('span');
-    tip.textContent = '删除记录与 PDF？';
-    const sp = document.createElement('span');
-    sp.className = 'spacer';
-    const del = document.createElement('button');
-    del.className = 'btn tiny danger';
-    del.textContent = '删除';
-    const cancel = document.createElement('button');
-    cancel.className = 'btn tiny';
-    cancel.textContent = '取消';
-    bar.append(tip, sp, del, cancel);
-    bar.addEventListener('click', (e) => e.stopPropagation());
-    del.addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteHistory(h.id);
-    });
-    cancel.addEventListener('click', (e) => {
-      e.stopPropagation();
-      state.historyConfirm = '';
-      renderHistory();
-    });
-    row.appendChild(bar);
-  } else {
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'hitem-del';
-    del.textContent = '×';
-    del.title = '删除这条记录与已存的 PDF';
-    del.setAttribute('aria-label', `删除 ${h.name || '文档'}`);
-    del.addEventListener('click', (e) => {
-      e.stopPropagation();
-      state.historyConfirm = h.id;
-      renderHistory();
-    });
-    row.appendChild(del);
-  }
-
-  row.addEventListener('click', () => {
-    if (state.historyConfirm) {
-      state.historyConfirm = '';
-      renderHistory();
-      return;
-    }
-    openFromHistory(h.id);
-  });
-  row.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      row.click();
-    }
-  });
-  return row;
-}
-
-/** 从历史栏切换论文：读回 PDF 原件，openFile 会按指纹接上分段、顺序与译文 */
-async function openFromHistory(id) {
+/**
+ * 同步切换反馈钩子：只改 loading 标记与蒙版，绝不在 flush 前改 state.docId，
+ * 否则后台自动保存会把旧论文的分段/译文写到新论文名下。
+ */
+function beginTranslateSwitch(id) {
   if (!id) return;
-  // 翻译页只管自己：不联动精读页，也不共享选中态。
-  // 选中态是翻译页自己的 state.docId；加载态是本地 switchingDocId。
-  const previousId = state.docId;
-  const rollback = () => {
-    state.docId = previousId;
-    state.switchingDocId = '';
-    renderHistory();
-  };
-
-  // 精读页 / 图谱页点击共享历史列表：只让精读页自己加载这篇，不跳到翻译页，
-  // 也不改翻译页的 state.docId（两个视图各自维护选中论文）。
-  if (!isActive()) {
-    window.paperlens?.loadPaperById?.(id);
-    return;
-  }
-  if (id === state.docId && state.doc && state.pdfBuf) {
-    if (window.innerWidth < 900) applySidebar(false);
-    return;
-  }
-  // 先把当前文档的挂起改动写出去（用旧 docId），否则 resetDoc 会用新 docId 写空数据
-  flushProjectSave();
-  // 交互顺序：先切换选中态 → 标记加载中 → 显示蒙版 → 加载内容
-  state.docId = id;
   state.switchingDocId = id;
   renderHistory();
   showTranslateLoading('正在打开论文…', { switching: true });
-  const item = state.history.find((h) => h.id === id);
-  if (item && !item.hasPdf) {
-    rollback();
-    hideTranslateLoading();
-    toast('这条记录没存 PDF 原件（关着「记住上次文档」或已被删除）。重新打开同一份 PDF 就能接回分段与译文。', 'err');
-    return;
-  }
-  const rec = await getPdf(id);
-  if (!rec?.buf) {
-    rollback();
-    hideTranslateLoading();
-    toast('读不到这份 PDF，可能已被删除', 'err');
-    await refreshHistory();
-    return;
-  }
-  await openFile({ name: rec.name || `${item?.name || 'document'}.pdf`, buffer: rec.buf, id });
-  state.switchingDocId = '';
-  hideTranslateLoading();
-  await refreshHistory();
-  renderHistory();
-  if (window.innerWidth < 900) applySidebar(false);
 }
 
-async function deleteHistory(id) {
-  const item = state.history.find((h) => h.id === id);
-  state.historyConfirm = '';
-  const current = id === state.docId;
-
-  if (current) {
-    // 先摘掉指针再 resetDoc：否则它会把刚删掉的记录又写回去
-    clearTimeout(projectSaveTimer);
-    projectSaveTimer = 0;
-    state.docId = '';
-    resetDoc();
-    showEmptyDoc();
+/** 在翻译视图中按 paperId 打开论文：接回服务端已存的分段、顺序与译文，返回是否成功 */
+async function openTranslateById(id) {
+  if (!id) return false;
+  if (id === state.docId && state.doc && state.pdfBuf) {
+    state.switchingDocId = '';
+    hideTranslateLoading();
+    markOpened(id);
+    renderHistory();
+    return true;
   }
-
-  const done = await delProject(id);
-  if (!done) {
-    toast('删除失败，请确认服务端在运行', 'err');
-    await refreshHistory();
-    return;
+  beginTranslateSwitch(id);
+  try {
+    // 用旧 docId 把挂起改动写出去
+    if (state.docId && state.docId !== id) await flushProjectSave();
+    const summary = libraryState.papers.find((p) => p.id === id);
+    if (summary && !summary.hasPdf) {
+      toast('这条记录没有 PDF 原件，可在书架里为它补传 PDF 后再打开', 'err');
+      return false;
+    }
+    const rec = await getPdf(id);
+    if (!rec?.buf) {
+      toast('读不到这份 PDF，可能已被移除', 'err');
+      await refreshHistory();
+      return false;
+    }
+    const ok = await openFile({
+      name: rec.name || `${summary?.title || 'document'}.pdf`,
+      buffer: rec.buf,
+      id,
+      skipFlush: true,
+      skipImport: true,
+    });
+    if (ok) {
+      markOpened(id);
+      if (window.innerWidth < 900) applySidebar(false);
+    }
+    return Boolean(ok);
+  } catch (err) {
+    console.error('[translate] openTranslateById failed', err);
+    toast(`打开论文失败：${err?.message || err}`, 'err');
+    return false;
+  } finally {
+    state.switchingDocId = '';
+    hideTranslateLoading();
+    renderHistory();
   }
-  await refreshHistory();
-  toast(`已删除「${item?.name || '文档'}」的分段、译文与 PDF 原文`, 'ok');
 }
 
 /** 删掉当前文档后回到空状态（resetDoc 不负责大空态，避免切文档时闪一下） */
@@ -632,21 +488,32 @@ function showEmptyDoc() {
 /* ------------------------------------------------------------------ */
 /* 打开 PDF                                                            */
 /* ------------------------------------------------------------------ */
+let openFileSeq = 0;
+
 async function openFile(file) {
-  if (!file) return;
-  const name = file.name || 'document.pdf';
+  if (!file) return false;
+  const rawName = String(file.name || '');
+  // 防御旧缓存/工程文件里残留的 <id>.pdf 内部存储名：绝不在文件胶囊与标题里显示 k7180o2.pdf
+  const lowName = rawName.toLowerCase();
+  const fid = String(file.id || '').toLowerCase();
+  const isInternalName = fid && (lowName === `${fid}.pdf` || lowName === fid || lowName.startsWith(`${fid}__`));
+  const knownTitle = fid ? libraryState.papers.find((p) => p.id === file.id)?.title : '';
+  const name = isInternalName ? (knownTitle ? `${knownTitle}.pdf` : 'document.pdf') : rawName || 'document.pdf';
   const isPdf = /\.pdf$/i.test(name) || file.type === 'application/pdf' || Boolean(file.buffer);
   if (!isPdf) {
     toast('请选择 PDF 文件', 'err');
-    return;
+    return false;
   }
 
+  const seq = ++openFileSeq;
   setBusy('正在读取文件…');
-  resetDoc({ skipFlush: Boolean(file.buffer) });
+  // 先用旧 docId 把挂起改动落盘，再 resetDoc；不要带着新 docId 去 flush 旧内容
+  if (!file.skipFlush && state.docId) await flushProjectSave();
+  resetDoc({ skipFlush: true });
 
   try {
     const raw = file.buffer ? file.buffer : await file.arrayBuffer();
-    // pdf.js 会把 data 转移给 worker，原 buffer 会被 detach；先留一份副本给本地持久化
+    // pdf.js 会把 data 转移给 worker，原 buffer 会被 detach；先留一份副本给导入与持久化
     const saved = typeof raw.slice === 'function' ? raw.slice(0) : raw;
     const doc = await pdfjsLib.getDocument({
       data: raw,
@@ -655,6 +522,7 @@ async function openFile(file) {
       standardFontDataUrl: '/standard_fonts/',
       isEvalSupported: false,
     }).promise;
+    if (seq !== openFileSeq) return false;
 
     state.doc = doc;
     state.name = name.replace(/\.pdf$/i, '');
@@ -666,6 +534,7 @@ async function openFile(file) {
     for (let i = 1; i <= doc.numPages; i++) {
       setBusy(`正在解析 PDF 结构 ${i}/${doc.numPages}`);
       const page = await doc.getPage(i);
+      if (seq !== openFileSeq) return false;
       const vp = page.getViewport({ scale: 1 });
       state.pages.push({
         num: i,
@@ -681,11 +550,41 @@ async function openFile(file) {
 
     // 2) 抽取文本块（规则 / AI 两种模式）
     await buildDocumentBlocks();
+    if (seq !== openFileSeq) return false;
     dropRunningHeaders(state.pages);
 
-    // 3) 读服务端数据库里的工程：译文 + 分段/顺序。指纹依赖上面解析出的行文本
-    // 从历史列表进来的文档已经有论文库 id，直接沿用；拖进来的新文件才按内容算指纹
-    state.docId = file.id || computeDocKey();
+    // 3) 确定论文库 paperId：库内已有 id 直接沿用；新 PDF 走统一服务端 SHA-256 导入去重
+    let paperId = file.id || '';
+    let pdfOnServer = Boolean(file.id);
+    if (!paperId && !file.skipImport) {
+      const targetFolder = file.targetFolderId !== undefined
+        ? file.targetFolderId
+        : await resolveImportFolder({ placement: getImportPlacement(), currentFolderId: null });
+      if (targetFolder === undefined) {
+        setBusy(null);
+        resetDoc({ skipFlush: true });
+        showEmptyDoc();
+        return false;
+      }
+      try {
+        const imp = await importOnePdf(saved, { name, targetFolderId: targetFolder, confirmDuplicate: true });
+        if (seq !== openFileSeq) return false;
+        if (!imp || imp.cancelled || !imp.paperId) {
+          setBusy(null);
+          resetDoc({ skipFlush: true });
+          showEmptyDoc();
+          return false;
+        }
+        paperId = imp.paperId;
+        pdfOnServer = true;
+      } catch (err) {
+        console.warn('[translate] importPdf fallback to legacy key', err);
+        toast(`论文库去重接口暂不可用（${err.message || err}），本次使用临时指纹打开`, 'err');
+      }
+    }
+    if (seq !== openFileSeq) return false;
+
+    state.docId = paperId || computeDocKey();
     const proj = await getProject(state.docId);
     state.zhMap = new Map();
     for (const t of proj?.translations || []) {
@@ -694,8 +593,8 @@ async function openFile(file) {
       }
     }
     const ovr = proj?.overrides || {};
-    // 以前打开过：只更新时间戳，让它排到历史列表最前（不重写整包工程）
-    if (proj) await touchProject(state.docId);
+    // 归类与最近打开由 markOpened 维护，不用 touchProject 刷新 updated_at 污染排序
+    if (proj) markOpened(state.docId);
 
     // 有手动分段记录就按记录重建（优先级最高）
     let restored = 0;
@@ -722,10 +621,14 @@ async function openFile(file) {
     renderCorrBadge();
     const restoredZh = state.blocks.filter((b) => b.status === 'done').length;
     if (restored || restoredZh) toast(`已恢复 ${restored} 页手动分段 / ${restoredZh} 段译文`, '');
-    // 第一次打开这篇：先落一条记录，历史列表里立刻能看到（即使还没翻译）
+    // 第一次打开这篇：落一条记录与分块；已导入的记录由 saveBlocksNow 写分块，不重复覆盖译文
     if (!proj) await saveProjectNow();
-    // 记住这份 PDF：刷新后自动重开，分段和译文一起回来（都存在服务端 SQLite）
-    if (state.rememberDoc && state.pdfBuf) {
+    await saveBlocksNow();
+    // PDF 原件已由统一导入写入服务端时绝不重复 putPdf；仅降级路径才补写原件
+    if (pdfOnServer) {
+      if (state.rememberDoc) await setLast(state.docId);
+      else await clearLast();
+    } else if (state.rememberDoc && state.pdfBuf) {
       const savedOk = await putPdf(state.docId, { name, buf: state.pdfBuf, savedAt: Date.now() });
       if (savedOk) await setLast(state.docId);
       else await clearLast();
@@ -736,7 +639,7 @@ async function openFile(file) {
     if (!state.blocks.length) {
       setBusy(null);
       toast('这个 PDF 没有可提取的文字（可能是扫描件），暂不支持', 'err');
-      return;
+      return false;
     }
 
     setBusy(null);
@@ -751,17 +654,20 @@ async function openFile(file) {
       toast(`有 ${scanned} 页未提取到文字（可能是图片扫描页）`, '');
     }
     updatePageLabel();
-    await refreshHistory();
+    refreshHistory();
+    window.dispatchEvent(new CustomEvent('paperlens:paperchange'));
     // 载入后立即处理当前页（若开启自动翻译）
     setTimeout(maybeAutoTranslate, 120);
     if (!cfgUsable() && !state.keyHinted) {
       state.keyHinted = true;
       toast('还没配置翻译引擎：点右上角「设置」填入 API Key（或选免费接口）', 'err');
     }
+    return true;
   } catch (e) {
     console.error(e);
     setBusy(null);
     toast('PDF 解析失败：' + (e?.message || e), 'err');
+    return false;
   }
 }
 
@@ -1219,7 +1125,7 @@ async function saveProjectNow() {
   if (!state.docId) return true;
   // 文件名还没解析出来时绝不写空 name：服务端会用它覆盖 title，
   // 一旦覆盖成空，getPdf 的 X-Papertrans-Name 就退化成 id.pdf。
-  if (!state.name) return true;
+  if (!state.name || state.name === state.docId) return true;
   const ok = await putProject(state.docId, projectData());
   // 顺带刷新历史列表里的「N 段译文」和排序（防抖，避免每批翻译都重建 DOM）
   if (ok) scheduleHistoryRefresh();
@@ -1307,17 +1213,30 @@ function scheduleBlocksSave(delay = 1200) {
   }, delay);
 }
 
-/** 一批翻译结束 / 页面隐藏 / 切换文档时立即落盘，不等防抖 */
-function flushProjectSave() {
-  if (blocksTimer) {
-    clearTimeout(blocksTimer);
-    blocksTimer = 0;
-    saveBlocksNow();
+let lastFlushOkAt = 0;
+let lastFlushDocId = '';
+
+/** 一批翻译结束 / 页面隐藏 / 切换文档时立即落盘，不等防抖；返回是否全部写成功 */
+async function flushProjectSave() {
+  if (!state.docId) return true;
+  // 刚成功 flush 过且期间没有新挂起改动：直接复用结果，避免重复 PUT 刷新 updated_at
+  if (Date.now() - lastFlushOkAt < 800 && lastFlushDocId === state.docId && !projectSaveTimer && !blocksTimer) {
+    return true;
   }
-  if (!state.docId) return;
+  const docId = state.docId;
+  clearTimeout(blocksTimer);
+  blocksTimer = 0;
   clearTimeout(projectSaveTimer);
   projectSaveTimer = 0;
-  saveProjectNow();
+  const blocksOk = state.blocks.length ? await saveBlocksNow() : true;
+  // 异步期间若已切走，只对未切走的情况报告状态
+  if (state.docId !== docId) return true;
+  const projOk = await saveProjectNow();
+  if (blocksOk && projOk) {
+    lastFlushOkAt = Date.now();
+    lastFlushDocId = docId;
+  }
+  return Boolean(blocksOk && projOk);
 }
 
 function loadCorrections() {
@@ -4040,7 +3959,7 @@ async function importProject(file) {
   } else {
     const rec = state.rememberDoc ? await getPdf(key) : null;
     if (rec?.buf) {
-      openFile({ name: rec.name || `${j.doc.name || 'document'}.pdf`, buffer: rec.buf });
+      openFile({ name: rec.name || `${j.doc.name || 'document'}.pdf`, buffer: rec.buf, id: key, skipImport: true });
       toast('工程已导入，正在打开对应 PDF…', 'ok');
     } else {
       toast(`工程已保存：打开「${j.doc.name || '对应'}」这份 PDF 后会自动恢复`, 'ok');
@@ -4241,19 +4160,9 @@ function bind() {
   $('#btnOpen').onclick = () => el.fileInput.click();
   $('#btnOpen2').onclick = () => el.fileInput.click();
 
-  // 历史文档栏
+  // 论文库侧栏：展开/收起保留翻译页入口；#historyList / #btnSideOpen / #historyFilter 等由共享树接管
   $('#btnSidebar').onclick = () => applySidebar(!state.sidebarOpen);
-  $('#btnSideCollapse').onclick = () => applySidebar(false);
   $('#btn-cards-toggle').onclick = () => applyCards(!state.cardsOpen);
-  $('#btnSideOpen').onclick = () => el.fileInput.click();
-  $('#btnSideRefresh').onclick = () => {
-    refreshHistory();
-    toast('历史列表已刷新', '');
-  };
-  el.historyFilter.addEventListener('input', (e) => {
-    state.historyFilter = e.target.value;
-    renderHistory();
-  });
   $('#btnDemo').onclick = async () => {
     try {
       const resp = await fetch('/sample/example.pdf');
@@ -4655,17 +4564,40 @@ async function boot() {
       const last = await getLast();
       if (last) {
         const rec = await getPdf(last);
-        if (rec?.buf) await openFile({ name: rec.name || 'document.pdf', buffer: rec.buf });
+        if (rec?.buf) await openFile({ name: rec.name || 'document.pdf', buffer: rec.buf, id: last, skipFlush: true });
         else await clearLast();
       }
     } catch {}
   }
 }
 
-// 供外壳共享侧栏目录使用（shell.js 按当前视图拉取）
+// 回收站清理钩子：回收当前翻译文档时先停计时器并摘掉指针，防止后台自动保存把它写复活
+setActiveTrashCleaner((ids) => {
+  if (!Array.isArray(ids) || !ids.includes(state.docId)) return;
+  clearTimeout(projectSaveTimer);
+  projectSaveTimer = 0;
+  clearTimeout(blocksTimer);
+  blocksTimer = 0;
+  state.abortBatch = true;
+  state.docId = '';
+  state.switchingDocId = '';
+  resetDoc({ skipFlush: true });
+  hideTranslateLoading();
+  showEmptyDoc();
+  clearLast();
+  window.dispatchEvent(new CustomEvent('paperlens:paperchange'));
+});
+
+// 供外壳共享侧栏目录与跨视图打开协调器使用
 window.paperlens = {
   ...(window.paperlens || {}),
   getTranslateOutlineProvider,
+  openTranslateById,
+  beginTranslateSwitch,
+  flushProjectSave,
+  getTranslateDocId: () => state.docId,
+  getSwitchingTranslateId: () => state.switchingDocId,
+  isTranslating: () => prog.active > 0 || state.blocks.some((b) => b.status === 'pending'),
 };
 
 boot();

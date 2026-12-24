@@ -13,17 +13,42 @@
     <link rel="stylesheet" href="/theme.css" />
     <link rel="stylesheet" href="/ui.css" />
     <link rel="stylesheet" href="/appearance.css" />
+    <link rel="stylesheet" href="/library/library.css" />
+    <link rel="stylesheet" href="/shelf/shelf.css" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234da3ff'/%3E%3Cpath d='M9 22V10h8a4 4 0 0 1 0 8h-4' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"
     />
   </head>
-  <body data-view="translate">
-    <aside id="sidebar" aria-label="历史论文">
+  <body data-view="shelf">
+    <script>
+      // 首屏同步确定视图，避免模块加载前闪一下其他页面（逻辑与 shell.js 保持一致）
+      (function () {
+        var VIEWS = ['shelf', 'translate', 'paper', 'kg'];
+        var params = new URLSearchParams(location.search);
+        var view = VIEWS.indexOf(params.get('view')) >= 0 ? params.get('view') : '';
+        if (!view) {
+          if (params.get('graph') || params.get('source') || params.get('concept')) view = 'kg';
+          else if (params.get('paper') || params.get('fromSource') || params.get('quote')) view = 'paper';
+        }
+        if (!view) {
+          var pref = localStorage.getItem('paperlens.startupView');
+          if (!pref) {
+            pref = localStorage.getItem('paperlens.view') ? 'last' : 'shelf';
+            try { localStorage.setItem('paperlens.startupView', pref); } catch (e) {}
+          }
+          var last = localStorage.getItem('paperlens.view');
+          view = pref === 'last' ? (VIEWS.indexOf(last) >= 0 ? last : 'shelf') : (pref === 'paper' ? 'paper' : 'shelf');
+        }
+        document.body.dataset.view = view;
+        document.documentElement.dataset.view = view;
+      })();
+    </script>
+    <aside id="sidebar" aria-label="论文库">
       <div class="sidebar-inner">
         <div class="side-head">
           <div class="side-tabs" role="tablist" aria-label="侧栏面板">
-            <button class="side-tab active" type="button" data-side-tab="history" role="tab" aria-selected="true">历史<span class="side-count" id="historyCount">0</span></button>
+            <button class="side-tab active" type="button" data-side-tab="library" role="tab" aria-selected="true">论文库<span class="side-count" id="historyCount">0</span></button>
             <button class="side-tab" type="button" data-side-tab="outline" role="tab" aria-selected="false">目录</button>
           </div>
           <button class="btn icon" id="btnSideCollapse" title="收起侧栏（Ctrl+B）" aria-label="收起侧栏">
@@ -33,15 +58,30 @@
           </button>
         </div>
 
-        <div class="side-panel" data-side-panel="history">
+        <div class="side-panel" data-side-panel="library">
           <div class="side-search">
-            <input id="historyFilter" type="search" placeholder="搜索标题…" spellcheck="false" aria-label="搜索历史论文" />
+            <input id="historyFilter" type="search" placeholder="搜索论文或文件夹…" spellcheck="false" aria-label="搜索论文库" />
           </div>
-          <div class="history" id="historyList" role="list"></div>
+          <div class="lib-tree-toolbar">
+            <button type="button" class="lib-tool-chip" id="libRecentChip" title="查看最近阅读的论文">最近阅读</button>
+            <span class="spacer"></span>
+            <button type="button" class="lib-icon-btn" id="btnLibLocate" title="定位当前打开的论文" aria-label="定位当前论文">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+            </button>
+            <button type="button" class="lib-icon-btn" id="btnLibNewFolder" title="新建文件夹" aria-label="新建文件夹">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+            </button>
+            <button type="button" class="lib-icon-btn" id="btnLibShelfOpen" title="在书架中打开当前文件夹" aria-label="在书架中打开">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M9 4v16M14 5l4-1 3 15-4 1zM2 20h20"/></svg>
+            </button>
+          </div>
+          <div class="lib-tree-modebar" id="libTreeModebar" hidden></div>
+          <div class="history lib-tree" id="historyList" role="tree" aria-label="论文库文件树"></div>
           <div class="side-foot">
             <button class="btn tiny" id="btnSideOpen">打开 PDF</button>
             <span class="spacer"></span>
-            <button class="btn tiny" id="btnSideRefresh" title="重新读取历史列表">刷新</button>
+            <button class="btn tiny" id="btnLibTrash" title="打开回收站">回收站</button>
+            <button class="btn tiny" id="btnSideRefresh" title="刷新论文库">刷新</button>
           </div>
         </div>
 
@@ -57,6 +97,119 @@
     </aside>
 
     <div class="app-main">
+    <div id="view-shelf">
+      <header class="app-topbar" data-topbar="shelf">
+        <div class="app-topbar-center">
+          <span class="shelf-top-summary" id="shelf-top-summary">0 篇论文 · 0 个文件夹</span>
+        </div>
+        <div class="app-topbar-actions">
+          <div class="shelf-menu-wrap" style="position:relative">
+            <button type="button" class="btn" id="shelf-btn-tools" aria-expanded="false">整理工具 ▾</button>
+            <div class="shelf-import-menu" id="shelf-tools-menu" hidden>
+              <button type="button" data-shelf-tool="tags">标签 / 专题管理…</button>
+              <button type="button" data-shelf-tool="kg">文件夹 / 专题知识图谱…</button>
+              <button type="button" data-shelf-tool="duplicates">合并重复历史论文…</button>
+              <div class="shelf-import-menu-sep"></div>
+              <button type="button" data-shelf-tool="structure-export">导出目录结构清单…</button>
+              <button type="button" data-shelf-tool="structure-import">导入目录结构清单…</button>
+              <div class="shelf-import-menu-sep"></div>
+              <button type="button" data-shelf-tool="backup">统一备份与恢复…</button>
+            </div>
+          </div>
+          <button type="button" class="btn ghost" id="shelf-btn-trash">回收站</button>
+          <button type="button" class="btn" id="shelf-btn-new-folder">＋ 新建文件夹</button>
+          <div class="shelf-split-btn" id="shelf-import-split">
+            <button type="button" class="btn primary" id="shelf-btn-import">导入 PDF</button>
+            <button type="button" class="btn primary shelf-split-caret" id="shelf-btn-import-caret" aria-label="导入选项" aria-expanded="false">▾</button>
+            <div class="shelf-import-menu" id="shelf-import-menu" hidden>
+              <button type="button" data-import-mode="ask">导入并选择存放位置…</button>
+              <button type="button" data-import-mode="root">导入到顶层书架</button>
+              <button type="button" data-import-mode="current" id="shelf-import-current">导入到当前文件夹</button>
+              <div class="shelf-import-menu-sep"></div>
+              <div class="lib-pref-option" style="cursor:default;color:var(--ink-3)">默认导入位置（点击设置）：</div>
+              <button type="button" class="lib-pref-option" data-import-pref="root">默认：顶层书架（推荐）</button>
+              <button type="button" class="lib-pref-option" data-import-pref="ask">默认：每次询问位置</button>
+              <button type="button" class="lib-pref-option" data-import-pref="current">默认：书架当前文件夹</button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="shelf-toolbar">
+        <div class="shelf-breadcrumb" id="shelf-breadcrumb"></div>
+        <div class="shelf-tools">
+          <select id="shelf-scope" class="shelf-select" aria-label="浏览范围">
+            <option value="folder">当前位置</option>
+            <option value="all">全部论文</option>
+          </select>
+          <select id="shelf-filter" class="shelf-select" aria-label="状态筛选">
+            <option value="">全部状态</option>
+            <option value="favorite">已收藏</option>
+            <option value="reading">已精读</option>
+            <option value="translated">已翻译</option>
+            <option value="noPdf">无 PDF</option>
+          </select>
+          <select id="shelf-tag-filter" class="shelf-select" aria-label="按专题或标签筛选">
+            <option value="">全部专题/标签</option>
+          </select>
+          <div class="shelf-search-wrap">
+            <input id="shelf-search" type="search" placeholder="搜索标题、标签或路径…" spellcheck="false" aria-label="搜索书架论文" />
+          </div>
+          <select id="shelf-sort" class="shelf-select" aria-label="排序方式">
+            <option value="manual">手动顺序</option>
+            <option value="lastOpenedAt">最近阅读</option>
+            <option value="updatedAt">最近更新</option>
+            <option value="createdAt">最近导入</option>
+            <option value="title">标题</option>
+            <option value="pages">页数</option>
+          </select>
+          <div class="shelf-view-switch" role="group" aria-label="书架展示方式">
+            <button type="button" data-shelf-view="grid" title="封面网格" aria-label="封面网格">网格</button>
+            <button type="button" data-shelf-view="list" title="文件列表" aria-label="文件列表">列表</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="shelf-scroll" id="shelf-scroll">
+        <div class="shelf-body" id="shelf-body">
+          <section class="shelf-recent-section" id="shelf-recent-section" hidden>
+            <div class="shelf-section-head">
+              <h2>最近阅读</h2>
+              <button type="button" class="shelf-link-btn" id="shelf-recent-more">查看全部 →</button>
+            </div>
+            <div class="shelf-recent-row" id="shelf-recent-row"></div>
+          </section>
+
+          <section class="shelf-folders-section" id="shelf-folders-section" hidden>
+            <div class="shelf-section-head">
+              <h2 id="shelf-folders-title">文件夹</h2>
+            </div>
+            <div class="shelf-folders-grid" id="shelf-folders-grid"></div>
+          </section>
+
+          <section class="shelf-papers-section" id="shelf-papers-section">
+            <div class="shelf-section-head">
+              <h2 id="shelf-papers-title">本层论文</h2>
+              <span class="shelf-section-meta" id="shelf-papers-meta"></span>
+            </div>
+            <div id="shelf-papers-host"></div>
+          </section>
+
+          <div class="shelf-empty" id="shelf-empty" hidden></div>
+        </div>
+      </div>
+
+      <div class="shelf-batch-bar" id="shelf-batch-bar" hidden>
+        <span id="shelf-batch-count">已选 0 篇</span>
+        <button type="button" class="btn tiny primary" id="shelf-batch-move">移动到…</button>
+        <button type="button" class="btn tiny" id="shelf-batch-tags">标签/专题…</button>
+        <button type="button" class="btn tiny" id="shelf-batch-fav">收藏</button>
+        <button type="button" class="btn tiny" id="shelf-batch-unfav">取消收藏</button>
+        <button type="button" class="btn tiny danger" id="shelf-batch-trash">移入回收站</button>
+        <button type="button" class="btn tiny ghost" id="shelf-batch-cancel">取消选择</button>
+      </div>
+    </div>
+
     <div id="view-translate" hidden>
 <header class="app-topbar" data-topbar="translate">
   <div class="app-topbar-center">
@@ -271,7 +424,7 @@
 <div class="toasts" id="toasts"></div>
     </div>
 
-    <div id="view-paper">
+    <div id="view-paper" hidden>
     <header class="app-topbar" data-topbar="paper">
       <div class="app-topbar-center">
         <div class="title-chip" title="论文标题（可留空，AI 会自动识别）">
@@ -425,6 +578,12 @@
           <button type="button" class="seg" data-tab="upload">上传文件</button>
           <button type="button" class="seg" data-tab="library">论文库</button>
         </div>
+        <label class="field" id="open-target-field">
+          <span>存放位置（仅新建记录生效；已有论文归类保持不变）</span>
+          <select id="open-target-folder" class="shelf-select" style="width:100%">
+            <option value="">顶层书架（默认）</option>
+          </select>
+        </label>
 
         <div class="tab-panel" data-tab="arxiv">
           <label class="field">
@@ -458,6 +617,9 @@
 
         <div class="tab-panel" data-tab="library" hidden>
           <p class="hint">论文库保存在本机，切换浏览器或重启服务后仍可打开；精读结果会随论文一起保存。</p>
+          <div class="side-search" style="margin:8px 0;padding:0">
+            <input id="library-filter" type="search" placeholder="搜索论文标题或文件夹路径…" spellcheck="false" />
+          </div>
           <div id="library-list" class="library-list"></div>
         </div>
 
@@ -638,6 +800,7 @@
         <div class="stats" id="kg-stats"></div>
       </div>
       <div class="app-topbar-actions">
+        <button id="kg-btn-scope" class="btn" type="button" title="按文件夹/专题筛选概念子图，做跨论文对比">专题子图</button>
         <button id="kg-btn-import" class="btn primary">＋ 导入资料</button>
       </div>
     </header>
@@ -657,6 +820,7 @@
       </aside>
 
       <section class="stage">
+        <div class="kg-scope-banner" id="kg-scope-banner" hidden></div>
         <div class="stage-toolbar">
           <div class="seg-group">
             <button class="seg active" data-mode="dag" title="按前置关系分层：从左到右就是学习顺序">分层图</button>
@@ -934,11 +1098,13 @@
           <button type="button" class="btn icon ghost unified-settings-close" data-unified-close title="关闭" aria-label="关闭设置">✕</button>
         </header>
         <div class="app-settings-tabs unified-settings-tabs" role="tablist" aria-label="设置分类">
+          <button type="button" class="app-settings-tab" data-settings-tab="shelf" role="tab" aria-selected="false">书架与启动</button>
           <button type="button" class="app-settings-tab active" data-settings-tab="translate" role="tab" aria-selected="true">翻译设置</button>
           <button type="button" class="app-settings-tab" data-settings-tab="ai" role="tab" aria-selected="false">精读 AI 配置</button>
           <button type="button" class="app-settings-tab" data-settings-tab="theme" role="tab" aria-selected="false">主题</button>
         </div>
         <div class="unified-settings-panels">
+          <section class="unified-settings-panel" data-settings-panel="shelf" role="tabpanel" aria-label="书架与启动" hidden></section>
           <section class="unified-settings-panel" data-settings-panel="translate" role="tabpanel" aria-label="翻译设置"></section>
           <section class="unified-settings-panel" data-settings-panel="ai" role="tabpanel" aria-label="精读 AI 配置" hidden></section>
           <section class="unified-settings-panel" data-settings-panel="theme" role="tabpanel" aria-label="主题" hidden></section>
@@ -961,9 +1127,10 @@
       </defs>
     </svg>
 
+    <script src="/shell.js"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/kg/app.js"></script>
     <script type="module" src="/translate/app.js"></script>
-    <script type="module" src="/shell.js"></script>
+    <script type="module" src="/library/init.js"></script>
   </body>
 </html>

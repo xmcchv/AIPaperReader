@@ -6,6 +6,8 @@ import { GraphView, edgeLabel } from './graph.js';
 import { StarfieldView } from './starfield.js';
 import { registerTopbarActions } from '../topbar.js';
 import { initAppearance, openUnifiedSettings, registerSettingsTab, setAppearance, toggleColorMode } from '../appearance.js';
+import { libraryState, refresh as refreshLibraryStore } from '../library/store.js';
+import { folderPathSegments } from '../library/model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -35,6 +37,7 @@ const state = {
   busy: false,
   showStubs: localStorage.getItem('kg-show-stubs') === '1',
   sourceFilter: '',
+  scopePreview: null,
 };
 
 /* --------------------------------- 小工具 --------------------------------- */
@@ -231,9 +234,10 @@ function applyStatePayload(data, { resetSelection = false } = {}) {
 }
 
 function renderGraphBar() {
+  renderScopeBanner();
   const name = state.graph?.name || '我的知识库';
   const label = $('#kg-graph-name');
-  if (label) label.textContent = name;
+  if (label) label.textContent = state.scopePreview ? `${name} · 专题子图` : name;
   const button = $('#kg-graph-switch');
   if (button) {
     button.title = `当前图谱：${name}（${state.graph?.sources || 0} 份资料 / ${state.graph?.concepts || 0} 个知识点）—— 点击切换或管理`;
@@ -276,6 +280,8 @@ async function switchGraph(id) {
     $('#kg-graphs-dialog')?.close();
     return;
   }
+  state.scopePreview = null;
+  renderScopeBanner();
   try {
     setGraphStatus('切换中…');
     await api('/api/graphs/activate', { id }, '');
@@ -727,6 +733,346 @@ const view = new GraphView($('#kg-graph'), {
   },
 });
 
+/* ------------------------ 文件夹 / 专题知识图谱子图 ------------------------ */
+
+async function libApi(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.ok === false) throw new Error(data?.error || `请求失败（HTTP ${res.status}）`);
+  return data;
+}
+
+function ensureScopeDialog() {
+  let dlg = document.getElementById('kg-scope-dialog');
+  if (dlg) return dlg;
+  dlg = document.createElement('dialog');
+  dlg.id = 'kg-scope-dialog';
+  dlg.className = 'dialog wide-dialog kg-scope-dialog';
+  dlg.innerHTML = `
+    <form method="dialog" class="dlg-body" onsubmit="return false">
+      <h3>从文件夹 / 专题生成知识子图</h3>
+      <p class="hint">只在当前知识图谱里筛出这组论文已经抽出的概念与关系，<strong>不会修改原图谱</strong>。预览后可以直接做跨论文对比，或另存为独立专题图谱。</p>
+      <div class="kg-scope-form">
+        <label class="field"><span>范围来源</span>
+          <select id="kg-scope-kind">
+            <option value="folder">按文件夹</option>
+            <option value="tag">按标签 / 专题集合</option>
+            <option value="favorite">收藏论文</option>
+            <option value="all">全部论文</option>
+          </select>
+        </label>
+        <label class="field" id="kg-scope-folder-field"><span>目标文件夹</span>
+          <select id="kg-scope-folder"></select>
+        </label>
+        <label class="lib-switch-line" id="kg-scope-sub-field" style="align-self:end;padding-bottom:8px">
+          <input type="checkbox" id="kg-scope-subfolders" checked /><span>包含子文件夹中的论文</span>
+        </label>
+      </div>
+      <div id="kg-scope-tag-field" hidden>
+        <div class="kg-scope-tag-bar">
+          <label class="field" style="max-width:220px"><span>多标签匹配规则</span>
+            <select id="kg-scope-tag-match"><option value="any">命中任一标签（并集）</option><option value="all">同时包含所选标签（交集）</option></select>
+          </label>
+        </div>
+        <div class="kg-scope-tag-list" id="kg-scope-tags"></div>
+      </div>
+      <p class="hint" id="kg-scope-tip">提示：文件夹只是论文的存放位置；若一篇论文想同时出现在多个专题里，请给它打标签后按标签圈定。</p>
+      <p class="lib-inline-error" id="kg-scope-error" hidden></p>
+      <div class="dlg-foot">
+        <button class="btn ghost" value="cancel" type="button" data-close-kg-scope>取消</button>
+        <button class="btn primary" id="kg-scope-run" type="button">生成子图预览</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dlg);
+  dlg.querySelector('[data-close-kg-scope]').onclick = () => dlg.close();
+  const kindEl = dlg.querySelector('#kg-scope-kind');
+  kindEl.addEventListener('change', () => {
+    const k = kindEl.value;
+    dlg.querySelector('#kg-scope-folder-field').hidden = k !== 'folder';
+    dlg.querySelector('#kg-scope-sub-field').hidden = k !== 'folder';
+    dlg.querySelector('#kg-scope-tag-field').hidden = k !== 'tag';
+  });
+  dlg.querySelector('#kg-scope-run').onclick = () => runScopeFromDialog(dlg);
+  return dlg;
+}
+
+function fillScopeDialogFolders() {
+  const sel = document.getElementById('kg-scope-folder');
+  if (!sel) return;
+  const folders = libraryState.folders || [];
+  const rows = [...folders].sort((a, b) => folderPathSegments(folders, a.id).map((x) => x.name).join('/').localeCompare(folderPathSegments(folders, b.id).map((x) => x.name).join('/'), 'zh-CN'));
+  sel.innerHTML = `<option value="all">全部文件夹（整个书架）</option>` + rows
+    .map((f) => `<option value="${escapeHtml(f.id)}">${'　'.repeat(Math.max(0, folderPathSegments(folders, f.id).length - 1))}${escapeHtml(f.name)}</option>`)
+    .join('');
+  const tagList = document.getElementById('kg-scope-tags');
+  const tags = libraryState.tags || [];
+  if (tagList) {
+    tagList.innerHTML = tags.length
+      ? tags.map((t) => `<label class="kg-scope-tag-check"><input type="checkbox" value="${escapeHtml(t.id)}" /><span>${escapeHtml(t.name)}</span><small class="muted">${t.paperCount || 0}</small></label>`).join('')
+      : '<p class="hint">还没有标签。可先点「取消」，在书架或论文库树上给论文打上标签后再来。</p>';
+  }
+}
+
+export function openKgScopeDialog(opts = {}) {
+  if (!libraryState.loaded) refreshLibraryStore().catch(() => {});
+  const dlg = ensureScopeDialog();
+  fillScopeDialogFolders();
+  const kindEl = dlg.querySelector('#kg-scope-kind');
+  if (opts.tagId) {
+    kindEl.value = 'tag';
+    dlg.querySelectorAll('#kg-scope-tags input[type="checkbox"]').forEach((box) => { box.checked = box.value === opts.tagId; });
+  } else if (opts.folderId !== undefined) {
+    kindEl.value = 'folder';
+    const val = opts.folderId || 'all';
+    const sel = dlg.querySelector('#kg-scope-folder');
+    if ([...sel.options].some((o) => o.value === val)) sel.value = val;
+  }
+  kindEl.dispatchEvent(new Event('change'));
+  dlg.querySelector('#kg-scope-error').hidden = true;
+  if (!dlg.open) dlg.showModal();
+  // 切到图谱视图再渲染，保证画布可见尺寸
+  if (document.body.dataset.view !== 'kg') window.paperlens?.setView?.('kg');
+}
+
+async function runScopeFromDialog(dlg) {
+  const kind = dlg.querySelector('#kg-scope-kind').value;
+  const body = { graphId: state.graphId };
+  if (kind === 'folder') {
+    const v = dlg.querySelector('#kg-scope-folder').value;
+    if (v !== 'all') {
+      body.folderId = v || null;
+      body.includeSubfolders = dlg.querySelector('#kg-scope-subfolders').checked;
+    }
+  } else if (kind === 'tag') {
+    body.tagIds = [...dlg.querySelectorAll('#kg-scope-tags input:checked')].map((b) => b.value);
+    body.tagMatch = dlg.querySelector('#kg-scope-tag-match').value;
+    if (!body.tagIds.length) {
+      const err = dlg.querySelector('#kg-scope-error');
+      err.textContent = '请至少勾选一个标签/专题';
+      err.hidden = false;
+      return;
+    }
+  } else if (kind === 'favorite') {
+    body.favoriteOnly = true;
+  }
+  const btn = dlg.querySelector('#kg-scope-run');
+  btn.disabled = true;
+  btn.textContent = '正在圈定概念子图…';
+  try {
+    const out = await libApi('/api/library/kg/scope', body);
+    dlg.close();
+    if (document.body.dataset.view !== 'kg') window.paperlens?.setView?.('kg');
+    enterScopePreview(out);
+  } catch (err) {
+    const e = dlg.querySelector('#kg-scope-error');
+    e.textContent = err.message || '生成专题子图失败';
+    e.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '生成子图预览';
+  }
+}
+
+function enterScopePreview(out) {
+  state.scopePreview = {
+    label: out.label,
+    scope: out.scope,
+    comparison: out.comparison,
+    coverage: out.coverage,
+  };
+  state.sourceFilter = '';
+  state.selectedId = '';
+  state.selectedSourceId = '';
+  state.rootId = '';
+  state.mode = 'dag';
+  applyLibrary(out.library, { refit: true });
+  toast(`已载入「${out.label}」子图：${out.counts.concepts} 个概念（原图谱未改动）`, 'ok');
+}
+
+function renderScopeBanner() {
+  const bar = $('#kg-scope-banner');
+  if (!bar) return;
+  if (!state.scopePreview) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  const sp = state.scopePreview;
+  bar.hidden = false;
+  bar.innerHTML = `
+    <div class="kg-scope-banner-info">
+      <strong>专题子图预览：${escapeHtml(sp.label)}</strong>
+      <span class="muted">${sp.coverage.withKgSources}/${sp.coverage.totalPapers} 篇已抽图谱 · 共享概念 ${sp.comparison.sharedTotal} 个</span>
+    </div>
+    <div class="kg-scope-banner-actions">
+      <button type="button" class="btn tiny primary" data-kg-scope="compare">跨论文对比</button>
+      <button type="button" class="btn tiny" data-kg-scope="push" ${sp.coverage.withoutKgSources ? '' : 'hidden'}>补推 ${sp.coverage.withoutKgSources} 篇到图谱</button>
+      <button type="button" class="btn tiny" data-kg-scope="save">另存为独立专题图谱</button>
+      <button type="button" class="btn tiny ghost" data-kg-scope="exit">退出预览</button>
+    </div>`;
+}
+
+async function exitScopePreview() {
+  if (!state.scopePreview) return;
+  state.scopePreview = null;
+  renderScopeBanner();
+  try {
+    const data = await api('/api/state');
+    applyStatePayload(data, { resetSelection: true });
+  } catch (err) {
+    toast(err.message || '恢复原图谱失败', 'error');
+  }
+}
+
+function ensureCompareDialog() {
+  let dlg = document.getElementById('kg-compare-dialog');
+  if (dlg) return dlg;
+  dlg = document.createElement('dialog');
+  dlg.id = 'kg-compare-dialog';
+  dlg.className = 'dialog wide-dialog kg-compare-dialog';
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (ev) => {
+    const cid = ev.target.closest('[data-compare-concept]')?.dataset.compareConcept;
+    if (cid) {
+      dlg.close();
+      state.selectedId = cid;
+      view.select(cid);
+      renderRail();
+      renderDetail();
+      return;
+    }
+    const pid = ev.target.closest('[data-compare-paper]')?.dataset.comparePaper;
+    if (pid) {
+      dlg.close();
+      window.paperlens?.openPaperIn?.(pid, 'paper');
+      return;
+    }
+    if (ev.target.closest('[data-close-compare]')) dlg.close();
+  });
+  return dlg;
+}
+
+function openCompareDialog() {
+  const sp = state.scopePreview;
+  if (!sp) return;
+  const dlg = ensureCompareDialog();
+  const c = sp.comparison;
+  const paperLink = (id, title) => `<button type="button" class="link kg-compare-link" data-compare-paper="${escapeHtml(id)}">${escapeHtml(title)}</button>`;
+  dlg.innerHTML = `
+    <div class="dlg-body kg-compare-body">
+      <div class="kg-compare-head"><h3>跨论文概念对比 · ${escapeHtml(sp.label)}</h3><button type="button" class="btn icon ghost" data-close-compare aria-label="关闭">✕</button></div>
+      <p class="hint">范围共 ${sp.coverage.totalPapers} 篇论文，其中 ${sp.coverage.withKgSources} 篇已在当前图谱中有资料来源；共享概念指同时出现在至少 2 篇论文非占位概念集合里的概念。</p>
+      <section class="kg-compare-sec">
+        <h4>共同核心概念（${c.sharedTotal} 个${c.sharedTotal > c.sharedConcepts.length ? `，显示前 ${c.sharedConcepts.length} 个` : ''}）</h4>
+        ${c.sharedConcepts.length
+          ? `<div class="kg-shared-chips">${c.sharedConcepts.map((x) => `<button type="button" class="kg-shared-chip" data-compare-concept="${escapeHtml(x.id)}" title="${escapeHtml(x.summary || '')}（点击查看详情）"><b>${escapeHtml(x.name)}</b><small>${x.paperCount} 篇共有</small></button>`).join('')}</div>`
+          : '<p class="hint">还没有论文间共享的概念（可能很多论文还没抽取概念，可先点「补推到图谱」）。</p>'}
+      </section>
+      <section class="kg-compare-sec">
+        <h4>论文两两重合度 Top ${c.pairSimilarity.length}</h4>
+        ${c.pairSimilarity.length
+          ? `<div class="kg-compare-table"><div class="kg-compare-tr kg-compare-th"><span>论文 A / 论文 B</span><span>重合度</span><span>共有概念示例</span></div>${c.pairSimilarity.map((p) => `
+              <div class="kg-compare-tr"><span>${paperLink(p.aId, p.aTitle)} <small class="muted">vs</small> ${paperLink(p.bId, p.bTitle)}</span><span>${Math.round(p.jaccard * 100)}%<small class="muted">（共有 ${p.shared}）</small></span><span class="muted">${escapeHtml(p.sharedTop.join('、') || '—')}</span></div>`).join('')}</div>`
+          : '<p class="hint">暂无可计算的重合论文对。</p>'}
+      </section>
+      <section class="kg-compare-sec">
+        <h4>各论文概念概况与独有概念</h4>
+        <div class="kg-per-paper-list">${c.perPaper.map((p) => `
+          <div class="kg-per-paper-row">
+            <div><strong>${paperLink(p.paperId, p.title)}</strong><small class="muted"> · ${p.hasKgSource ? `${p.conceptCount} 个概念` : '尚未抽取图谱概念'}</small></div>
+            <div class="hint" style="margin:2px 0 0">${p.uniqueTop.length ? `独有：${escapeHtml(p.uniqueTop.join('、'))}` : '无独有概念或尚未抽概念'}</div>
+          </div>`).join('')}</div>
+      </section>
+      <div class="dlg-foot"><button type="button" class="btn primary" data-close-compare>关闭</button></div>
+    </div>`;
+  dlg.showModal();
+}
+
+async function pushMissingScopePapers(btn) {
+  const sp = state.scopePreview;
+  if (!sp) return;
+  const ids = sp.coverage.missingPaperIds || [];
+  if (!ids.length) return;
+  btn.disabled = true;
+  let okCount = 0;
+  const failed = [];
+  try {
+    for (let i = 0; i < ids.length; i += 1) {
+      btn.textContent = `补推中 ${i + 1}/${ids.length}…`;
+      const pid = ids[i];
+      try {
+        const res = await fetch(`/api/paper/get?id=${encodeURIComponent(pid)}`);
+        const data = await res.json();
+        if (!res.ok || !data.paper) throw new Error('读不到论文');
+        const paper = data.paper;
+        await api('/api/import/paper', {
+          paper: { id: paper.id, title: paper.title, source: paper.source || '' },
+          reading: paper.reading_md || '',
+          structure: paper.structure || null,
+          paperId: paper.id,
+          enrich: false,
+        });
+        okCount += 1;
+      } catch (e) {
+        failed.push(pid);
+      }
+    }
+    toast(`补推完成：成功 ${okCount} 篇${failed.length ? `，失败 ${failed.length} 篇` : ''}，正在刷新专题子图…`, failed.length ? 'error' : 'ok');
+    const fresh = await libApi('/api/library/kg/scope', { ...sp.scope, graphId: state.graphId });
+    enterScopePreview(fresh);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function materializeScopePreview(btn) {
+  const sp = state.scopePreview;
+  if (!sp) return;
+  const defaultName = `${sp.label.replace(/[\\/]/g, '-')}-专题图谱`.slice(0, 60);
+  const name = window.prompt('新专题图谱名称（会复制当前子图与资料全文，原图谱保持不变）', defaultName);
+  if (name === null || !name.trim()) return;
+  btn.disabled = true;
+  try {
+    const out = await libApi('/api/library/kg/materialize', { ...sp.scope, graphId: state.graphId, name: name.trim() });
+    state.scopePreview = null;
+    state.graphId = out.graphId;
+    state.graph = out.graph;
+    state.graphs = out.graphs || state.graphs;
+    state.mode = 'dag';
+    state.rootId = '';
+    state.selectedId = '';
+    state.sourceFilter = '';
+    applyLibrary(out.library, { refit: true });
+    renderGraphBar();
+    renderGraphList();
+    toast(`已生成独立专题图谱「${out.graph?.name || name.trim()}」，原图谱未受影响`, 'ok');
+  } catch (err) {
+    toast(err.message || '另存专题图谱失败', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bindScopePanel() {
+  $('#kg-btn-scope')?.addEventListener('click', () => openKgScopeDialog());
+  $('#kg-scope-banner')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-kg-scope]');
+    if (!btn) return;
+    const act = btn.dataset.kgScope;
+    if (act === 'compare') openCompareDialog();
+    else if (act === 'push') pushMissingScopePapers(btn);
+    else if (act === 'save') materializeScopePreview(btn);
+    else if (act === 'exit') exitScopePreview();
+  });
+  window.addEventListener('paperlens:openkgscope', (ev) => openKgScopeDialog(ev.detail || {}));
+  window.paperlens = window.paperlens || {};
+  window.paperlens.openKgScopeDialog = openKgScopeDialog;
+}
+
 /* ----------------------------- 3D 星空视图 ----------------------------- */
 
 const starView = new StarfieldView($('#kg-star-canvas'), {
@@ -780,6 +1126,7 @@ for (const name of ['setData', 'setMode', 'setSearch', 'select', 'togglePath', '
 }
 
 function saveView() {
+  if (state.scopePreview) return; // 预览专题子图时不把临时视图写回原图谱
   api('/api/view', { mode: state.mode, selectedId: state.selectedId, rootId: state.rootId }).catch(() => {});
 }
 
@@ -788,6 +1135,7 @@ function bindEvents() {
   registerSettingsTab('ai', { prepare: fillKgSettings });
   // 顶部
   $('#kg-btn-import').addEventListener('click', () => openImport());
+  bindScopePanel();
   // 嵌入主界面时，设置 / 主题按钮由共用顶栏统一渲染并派发到这里；默认打开第一个 Tab
   registerTopbarActions('kg', { settings: () => openSettings(), theme: toggleTheme });
   // 独立 /kg 页面仍使用自带顶栏，保留原有按钮绑定：直接定位到图谱模型配置

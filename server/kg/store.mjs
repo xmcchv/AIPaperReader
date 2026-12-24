@@ -216,6 +216,13 @@ export function closeDb() {
   db = null;
 }
 
+/** 恢复备份替换图谱文件后重置内存中的图谱指针，下次访问按磁盘 active.txt 重新初始化 */
+export function resetForRestore() {
+  closeDb();
+  currentGraphId = '';
+  graphsReady = false;
+}
+
 /* ------------------------------- 图谱（工作区） ------------------------------- */
 
 /** 图谱库文件路径 */

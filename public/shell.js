@@ -1,24 +1,42 @@
 /**
- * 单页外壳：同一个地址承载「翻译 / 精读 / 知识图谱」三个视图。
- * 顶栏切换，URL 用 ?view= 记录，刷新后保持；左侧历史论文侧栏在翻译与精读之间共用。
+ * 单页外壳：同一个地址承载「书架 / 翻译 / 精读 / 知识图谱」四个视图。
+ * 顶栏切换，URL 用 ?view= 记录，刷新后按启动偏好保持；左侧论文库侧栏在翻译与精读之间共用。
  */
 const PREF_KEY = 'paperlens.view';
+const STARTUP_KEY = 'paperlens.startupView';
 const SIDEBAR_KEY = 'paperlens.sidebar';
-const VIEWS = ['translate', 'paper', 'kg'];
-const DEFAULT_VIEW = 'paper';
+const VIEWS = ['shelf', 'translate', 'paper', 'kg'];
+const DEFAULT_VIEW = 'shelf';
 
 function normalize(view) {
   return VIEWS.includes(view) ? view : '';
 }
 
-function currentView() {
+function startupPref() {
+  let saved = null;
+  try { saved = localStorage.getItem(STARTUP_KEY); } catch { /* ignore */ }
+  if (['shelf', 'last', 'paper'].includes(saved)) return saved;
+  // 首次升级到新书架版：有上次视图记录的老用户保留上次视图，全新用户进书架
+  let hasLast = false;
+  try { hasLast = Boolean(localStorage.getItem(PREF_KEY)); } catch { /* ignore */ }
+  const fallback = hasLast ? 'last' : 'shelf';
+  try { localStorage.setItem(STARTUP_KEY, fallback); } catch { /* ignore */ }
+  return fallback;
+}
+
+function initialView() {
   const params = new URLSearchParams(location.search);
   const requested = normalize(params.get('view'));
   if (requested) return requested;
   // 深链参数优先：论文/出处参数回精读，图谱参数进图谱
   if (params.get('graph') || params.get('source') || params.get('concept')) return 'kg';
   if (params.get('paper') || params.get('fromSource') || params.get('quote')) return 'paper';
-  return normalize(localStorage.getItem(PREF_KEY)) || DEFAULT_VIEW;
+  if (startupPref() === 'last') return normalize(localStorage.getItem(PREF_KEY)) || DEFAULT_VIEW;
+  return DEFAULT_VIEW;
+}
+
+function currentView() {
+  return normalize(document.body.dataset.view) || initialView();
 }
 
 function setView(view, { updateUrl = true } = {}) {
@@ -65,7 +83,7 @@ function setView(view, { updateUrl = true } = {}) {
 const SIDE_TAB_KEY = 'paperlens.sideTab';
 
 function setSideTab(tab, { persist = true } = {}) {
-  const next = tab === 'outline' ? 'outline' : 'history';
+  const next = tab === 'outline' ? 'outline' : 'library';
   for (const btn of document.querySelectorAll('[data-side-tab]')) {
     const active = btn.dataset.sideTab === next;
     btn.classList.toggle('active', active);
@@ -83,7 +101,7 @@ function setSideTab(tab, { persist = true } = {}) {
 }
 
 function currentSideTab() {
-  return localStorage.getItem(SIDE_TAB_KEY) === 'outline' ? 'outline' : 'history';
+  try { return localStorage.getItem(SIDE_TAB_KEY) === 'outline' ? 'outline' : 'library'; } catch { return 'library'; }
 }
 
 document.addEventListener('click', (ev) => {
@@ -218,6 +236,7 @@ function applySidebar(open, { persist = true } = {}) {
   }
   // 工作区宽度变了：让画布 / PDF 重新适配（翻译页自己也会算一次）
   if (changed) setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+  window.dispatchEvent(new CustomEvent('paperlens:sidebarchange', { detail: { open: Boolean(open) } }));
 }
 
 applySidebar(localStorage.getItem(SIDEBAR_KEY) !== '0', { persist: false });
@@ -260,5 +279,14 @@ window.addEventListener('sidepanelchange', (ev) => {
   if (ev.detail?.tab === 'outline') refreshOutline();
 });
 
-setView(currentView(), { updateUrl: false });
+setView(initialView(), { updateUrl: false });
 setSideTab(currentSideTab(), { persist: false });
+
+// topbar.js 是 ES module，首屏注入顶栏按钮晚于本脚本；DOMContentLoaded 前模块已执行完，补一次按钮高亮同步
+window.addEventListener('DOMContentLoaded', () => {
+  const activeView = currentView();
+  document.querySelectorAll('[data-app-switch] [data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === activeView);
+  });
+  setSideTab(currentSideTab(), { persist: false });
+});

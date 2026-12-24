@@ -16,6 +16,7 @@ import {
   getPaper,
   getPdfName,
   getPdfPath,
+  isSystemFileName,
   listPapers,
   mergeTranslations,
   paperStats,
@@ -125,8 +126,7 @@ export async function handleStoreApi(req, res, url) {
       if (method === 'GET') {
         const file = getPdfPath(id);
         if (!file) throw new HttpError(404, '这篇论文没有 PDF');
-        const paper = getPaper(id);
-        const fileName = path.basename(paper?.title ? `${paper.title}.pdf` : getPdfName(id) || 'document.pdf');
+        const fileName = path.basename(getPdfName(id) || 'document.pdf');
         res.setHeader('X-Papertrans-Name', encodeURIComponent(fileName));
         serveFile(res, file);
         return true;
@@ -148,6 +148,7 @@ export async function handleStoreApi(req, res, url) {
             /* 文件不在就算了 */
           }
         }
+        getDb().prepare('UPDATE papers SET pdf_path = ?, has_pdf = 0 WHERE id = ?').run('', id);
         ok(res);
         return true;
       }
@@ -165,11 +166,13 @@ export async function handleStoreApi(req, res, url) {
       if (!project || typeof project !== 'object' || Array.isArray(project)) {
         throw new HttpError(400, 'project 不合法');
       }
-      // 前端在文件还没解析完时可能写出空 name；此时保留库里已有 title，
-      // 否则 title 被清空后 getPdf 的文件名会退化成 id.pdf。
-      const incomingName = String(project.name || '').trim();
-      const existingTitle = getPaper(id)?.title || '';
-      const title = incomingName || existingTitle;
+      // 前端在文件还没解析完时可能写出空 name 或内部存储名（如 k7180o2）；这两种都绝不覆盖已有真实 title
+      const rawRow = getDb().prepare('SELECT title, pdf_path FROM papers WHERE id = ?').get(id);
+      const storedBase = rawRow?.pdf_path ? path.basename(rawRow.pdf_path) : '';
+      const rawIncoming = String(project.name || '').trim();
+      const incomingName = isSystemFileName(rawIncoming, id, storedBase) ? '' : rawIncoming;
+      const existingTitle = isSystemFileName(rawRow?.title || '', id, storedBase) ? '' : rawRow?.title || '';
+      const title = incomingName || existingTitle || getPdfName(id).replace(/\.pdf$/i, '');
       ensurePaper(id, { title, kind: 'pdf' });
       if (Array.isArray(project.translations)) {
         mergeTranslations(id, project.translations, { replace: true });

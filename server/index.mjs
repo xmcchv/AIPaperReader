@@ -17,6 +17,8 @@ import { enrichStructureWithOutline } from './paper/anchors.mjs';
 import { HttpError, sendJson, readBody, openSse, sleep, serveStatic } from './shared/http.mjs';
 import { handleKgApi } from './kg/routes.mjs';
 import { handlePaperApi } from './paper/routes.mjs';
+import { handleLibraryApi } from './paper/library-routes.mjs';
+import { backfillPdfHashes, reconcilePdfFlags } from './paper/organizer.mjs';
 import { handleStoreApi } from './paper/store-adapter.mjs';
 import { handleTranslateApi } from './translate/routes.mjs';
 import { preparePaperBody, readingMessages, structureMessages, askMessages, summaryMessages } from './prompts.mjs';
@@ -553,6 +555,11 @@ const server = http.createServer(async (req, res) => {
       if (await handleStoreApi(req, res, url)) return;
     }
 
+    // 书架 / 论文库组织接口（/api/library/clear 等图谱旧接口未命中时自动放行）
+    if (pathname.startsWith('/api/library/')) {
+      if (await handleLibraryApi(req, res, url)) return;
+    }
+
     // 知识图谱：新前缀 /api/kg/*、旧路径别名、图片素材 /assets/*
     if (pathname.startsWith('/api/kg/') || isKgLegacyPath(pathname) || pathname.startsWith('/assets/')) {
       if (await handleKgApi(req, res, url)) return;
@@ -640,4 +647,23 @@ server.listen(PORT, HOST, () => {
   console.log(`  ➜  模型：${modelLine}`);
   console.log(`  ➜  数据目录：${DATA_DIR}`);
   console.log(`  ➜  配置文件：${cfg.config_path}\n`);
+
+  // 后台轻量维护：核对 PDF 存在性标志并分批回填 SHA-256，不阻塞启动与请求
+  setTimeout(() => {
+    try {
+      reconcilePdfFlags();
+      const timer = setInterval(() => {
+        try {
+          const res = backfillPdfHashes(40);
+          if (!res.remaining || res.done === 0) clearInterval(timer);
+        } catch {
+          clearInterval(timer);
+        }
+      }, 2000);
+      timer.unref?.();
+      backfillPdfHashes(40);
+    } catch (err) {
+      console.warn('[paper] PDF 哈希后台回填跳过：', err?.message || err);
+    }
+  }, 600).unref?.();
 });
