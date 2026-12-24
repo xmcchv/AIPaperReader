@@ -166,3 +166,13 @@
 | 回归测试 | `scripts/test-trim-paper.mjs` 重写为结论边界、连续全文、超限提示、可选等距节选与提示词防误判共 10 组断言；`scripts/visual-check.mjs` 扩展设置页两项新控件的保存与恢复默认断言。 |
 
 验证：`npm run check` 通过；`npm run test:trim-paper` 通过；`npm run check:visual` **39 项全部通过**。设置页下拉框截图抽查与输入框样式一致。
+
+## 11. 带空格行内公式渲染修复（2026-12-24）
+
+| 项目 | 改动 |
+| --- | --- |
+| 根因 | `public/math.js` 的 `MATH_SPLIT_RE` 行内分支用 `(?!\s)` 与 `(?<![\s\\])` 禁止 `$` 首尾出现空白（原为防止 `$5` 价格误判）。模型输出的 `$ \mathrm{TCPA}>0 $`、`$ \hat{\mathbf p}_{\mathrm{rel}} $` 等在首尾各带一个空格，导致整段行内公式不被识别、LaTeX 原文残留；当一行内有多个这类公式时还会跨公式错误配对，把中文吞进公式。独立公式 `$$ ... $$` 分支不受此限制，因此出现「独立公式能渲染、行内公式不渲染」的现象。 |
+| 修复 | `MATH_SPLIT_RE` 增加行内分支 `(?<![\\$])\$[ \t]+[^$\n]+?[ \t]+\$` 允许首尾水平空格；带空格形式要求正文含 LaTeX 命令或数学符号（`MATH_HINT`）才认定为公式；`looksLikeMoney` 扩展识别 `$5 and $10` 这类价格区间并排除含数学特征的内容，避免误伤货币。 |
+| 回归 | `scripts/visual-check.mjs` 新增「带空格行内公式渲染且货币不误判」断言，用截图同类样本验证 8 处公式全部渲染、0 个 KaTeX 报错、仅货币文本保留 `$`。 |
+
+验证：`npm run check` 通过；`npm run test:trim-paper` 通过；`npm run check:visual` **40 项全部通过**。

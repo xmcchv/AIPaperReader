@@ -438,6 +438,32 @@ try {
   assert('公式内比较符不被转义破坏', !math.hasDoubleEscapedLt, JSON.stringify(math));
   assert('联网检索行号角标已归并且保留出处', math.badges.length === 3 && math.residualRefs === 0 && math.badges.some((t) => t.includes('#3') && t.includes('16–19')), JSON.stringify(math));
 
+  // 13b. `$ ... $` 首尾带空格的行内公式（模型常见写法），且货币不误判
+  const spaced = JSON.parse(await evaluate(`(async () => {
+    const { renderMathIn } = await import('/math.js');
+    const { renderBlocks } = await import('/text.js');
+    const lines = [
+      '1. 构造不确定性感知 VO。设估计相对位置、速度分别为 $ \\\\hat{\\\\mathbf p}_{\\\\mathrm{rel}},\\\\hat{\\\\mathbf v}_{\\\\mathrm{rel}} $，真实值满足',
+      '$$ \\\\mathbf p_{\\\\mathrm{rel}} \\\\in \\\\hat{\\\\mathbf p}_{\\\\mathrm{rel}} \\\\oplus K_p, \\\\quad \\\\mathbf v_{\\\\mathrm{rel}} \\\\in \\\\hat{\\\\mathbf v}_{\\\\mathrm{rel}} \\\\oplus K_v, $$',
+      '1. 按 TCPA 符号划分未来时域的最小距离。对 t ≥ 0：若 $ \\\\mathrm{TCPA}>0 $，最小值在 t = TCPA 取得，值为 DCPA；若 $ \\\\mathrm{TCPA}\\\\le0 $，全局最小点在过去，d$ 在 t ≥ 0 上单调递增，最小值在 t = 0 取得，值为 $ \\\\|\\\\mathbf p_{\\\\mathrm{rel}}\\\\| $。',
+      '对初始分离的代理 $ \\\\|\\\\mathbf p_{\\\\mathrm{rel}}\\\\|>R $，第二项不可能成立，于是',
+      '这直接说明：DCPA 条件必须与 $ \\\\mathrm{TCPA}>0 $ 联合使用。费用为 $ 5 and $ 10。',
+    ];
+    const div = document.createElement('div');
+    div.innerHTML = renderBlocks(lines.join('\\n'));
+    document.body.appendChild(div);
+    await renderMathIn(div);
+    const out = {
+      katex: div.querySelectorAll('.katex').length,
+      errors: div.querySelectorAll('.katex-error').length,
+      rawDollars: div.textContent.split('$').length - 1,
+      money: div.textContent.includes('$ 5 and $ 10'),
+    };
+    div.remove();
+    return JSON.stringify(out);
+  })()`));
+  assert('带空格行内公式渲染且货币不误判', spaced.katex === 8 && spaced.errors === 0 && spaced.rawDollars === 2 && spaced.money, JSON.stringify(spaced));
+
   // 14. 追问区发送按钮居中与头部内边距
   const askDock = JSON.parse(await evaluate(`(() => {
     const form = document.querySelector('.ask-form');

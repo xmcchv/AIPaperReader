@@ -44,12 +44,18 @@ function loadKatex() {
 }
 
 // 独立公式的分支必须在行内之前，否则 $$ 会被当成两个空的 $...$
+// 行内分支额外允许 `$ ... $`（首尾各带水平空格），模型输出的 LaTeX 常见这种写法
 const MATH_SPLIT_RE =
-  /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$])\$(?!\s)[^$\n]+?(?<![\s\\])\$)/g;
+  /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$])\$(?!\s)[^$\n]+?(?<![\s\\])\$|(?<![\\$])\$[ \t]+[^$\n]+?[ \t]+\$)/g;
 
-/** "$5" / "$1,200" 这类价格不是公式 */
+/** 带空格定界符时，需要出现 LaTeX 命令或数学符号才认定为公式，避免误伤货币/普通文本 */
+const MATH_HINT = /\\|[=^_{}<>+*×÷∈∉≤≥≠≈∑∫√∨∧⟺⟹]|\b(?:sin|cos|tan|log|ln|exp|min|max|arg|lim|sum|mathbf|mathrm|mathbb|hat|vec|alpha|beta|gamma|delta|sigma|infty)\b/i;
+
+/** "$5" / "$1,200" / "$5 and $10" 这类价格不是公式 */
 function looksLikeMoney(tex) {
-  return /^[\d\s.,]+$/.test(tex);
+  const s = String(tex || '').trim();
+  if (/[\\^_{}=<>+*×÷∈∉≤≥≠≈∑∫√∨∧⟺⟹]/.test(s)) return false;
+  return /^[\d\s.,]+$/.test(s) || /^[\d\s.,]+\s*(?:-|–|to|and|~)\s*[\d\s.,]*$/i.test(s);
 }
 
 const escapeHtml = (s) =>
@@ -214,7 +220,8 @@ export function splitMath(text) {
     const body = raw.startsWith('\\(') || raw.startsWith('\\[') || raw.startsWith('$$')
       ? raw.slice(2, -2)
       : raw.slice(1, -1);
-    if (looksLikeMoney(body)) parts.push({ text: raw });
+    const spaced = /^\$[ \t]/.test(raw);
+    if (looksLikeMoney(body) || (spaced && !MATH_HINT.test(body))) parts.push({ text: raw });
     else parts.push({ math: body, display, raw });
     last = match.index + raw.length;
   }
