@@ -1,6 +1,6 @@
 {
   "name": "paperlens",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "type": "module",
   "description": "PaperLens - 论文精读 + 知识图谱：单页切换原文/精读/图解与概念图谱，本地论文库，可配置任意 OpenAI 兼容模型 API",
@@ -21,9 +21,12 @@
     "test:usage-pricing": "node scripts/test-usage-pricing.mjs",
     "test:outline": "node scripts/test-outline.mjs",
     "test:library": "node scripts/test-library.mjs",
+    "test:blocks": "node scripts/test-blocks.mjs",
     "desktop": "electron .",
     "desktop:build": "node scripts/desktop-build.mjs --dir",
-    "desktop:dist": "node scripts/desktop-build.mjs"
+    "desktop:dist": "node scripts/desktop-build.mjs",
+    "test:translate-adapters": "node scripts/test-translate-adapters.mjs",
+    "test:ai-segment": "node scripts/test-ai-segment.mjs"
   },
   "engines": {
     "node": ">=22.5"

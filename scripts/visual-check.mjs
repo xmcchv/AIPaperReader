@@ -949,6 +949,85 @@ try {
   })()`));
   assert('书架浅/深主题切换生效且可恢复', themeSwitch.changed && Boolean(themeSwitch.bgMid) && themeSwitch.restored, JSON.stringify(themeSwitch));
 
+  // 22. 编辑分段工具条：全部清除（持久化空组）/ 撤销恢复 / 重新规则分段（清掉手动覆盖并关 AI 分段）
+  const segEditTools = JSON.parse(await evaluate(`(async () => {
+    window.paperlens.setView('translate');
+    await new Promise(r => setTimeout(r, 350));
+    const at = document.getElementById('autoTranslate');
+    if (at) at.checked = false;
+    const bar = document.getElementById('editSegBar');
+    const cardN = () => document.querySelectorAll('#cards .card').length;
+    const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
+    const confirmDlg = async () => {
+      for (let i = 0; i < 40 && !document.querySelector('dialog[open] [data-act="ok"]'); i += 1) await sleepMs(60);
+      const okBtn = document.querySelector('dialog[open] [data-act="ok"]');
+      if (okBtn) okBtn.click();
+      await sleepMs(350);
+    };
+    const hiddenBeforeEnter = Boolean(bar?.hidden);
+    document.getElementById('btnDemo')?.click();
+    for (let i = 0; i < 150; i += 1) {
+      const busy = document.getElementById('busy');
+      if (cardN() > 0 && (!busy || busy.hidden)) break;
+      await sleepMs(100);
+    }
+    await sleepMs(400);
+    const initialCards = cardN();
+    document.getElementById('btnEdit')?.click();
+    await sleepMs(200);
+    const shownInEdit = bar && !bar.hidden && Boolean(document.getElementById('btnRuleSegAll')?.getClientRects().length)
+      && Boolean(document.getElementById('btnClearAllSeg')?.getClientRects().length);
+
+    // 全部清除 -> 卡片为 0 且 overrides 已写服务端
+    document.getElementById('btnClearAllSeg')?.click();
+    await confirmDlg();
+    const afterClear = cardN();
+    const pid = window.paperlens.getPaperId?.() || '';
+    const fetchOvr = async () => {
+      if (!pid) return null;
+      const j = await fetch('/api/store/project/' + encodeURIComponent(pid)).then(r => r.json());
+      return j?.project?.overrides || {};
+    };
+    const ovrAfterClear = await fetchOvr();
+
+    // 重新规则分段 -> 恢复规则段落且 overrides 清空、AI 开关关闭
+    document.getElementById('btnRuleSegAll')?.click();
+    await confirmDlg();
+    for (let i = 0; i < 60 && document.getElementById('btnRuleSegAll')?.disabled; i += 1) await sleepMs(100);
+    await sleepMs(300);
+    const afterRule = cardN();
+    const aiCheckedAfterRule = document.getElementById('aiSegment')?.checked;
+    const ovrAfterRule = await fetchOvr();
+
+    // 再清除一次并用「撤销」恢复
+    document.getElementById('btnClearAllSeg')?.click();
+    await confirmDlg();
+    const clearedAgain = cardN();
+    document.getElementById('btnUndo')?.click();
+    await sleepMs(300);
+    const afterUndo = cardN();
+
+    document.getElementById('btnEdit')?.click();
+    await sleepMs(150);
+    const hiddenAfterExit = Boolean(bar?.hidden);
+    window.paperlens.setView('shelf');
+    return JSON.stringify({
+      initialCards, hiddenBeforeEnter, shownInEdit, afterClear, ovrClearCount: ovrAfterClear ? Object.keys(ovrAfterClear).length : -1,
+      afterRule, aiCheckedAfterRule, ovrRuleCount: ovrAfterRule ? Object.keys(ovrAfterRule).length : -1,
+      clearedAgain, afterUndo, hiddenAfterExit,
+    });
+  })()`));
+  assert('编辑分段含全部清除/重新规则分段工具条且随模式显隐',
+    segEditTools.hiddenBeforeEnter && segEditTools.shownInEdit && segEditTools.hiddenAfterExit,
+    JSON.stringify(segEditTools));
+  assert('全部清除清空所有分段并保存空分组覆盖',
+    segEditTools.initialCards > 0 && segEditTools.afterClear === 0 && segEditTools.ovrClearCount > 0,
+    JSON.stringify(segEditTools));
+  assert('重新规则分段恢复规则段落并清空手动覆盖、关闭 AI 分段',
+    segEditTools.afterRule === segEditTools.initialCards && segEditTools.afterRule > 0 && segEditTools.aiCheckedAfterRule === false && segEditTools.ovrRuleCount === 0,
+    JSON.stringify(segEditTools));
+  assert('全部清除后可通过撤销恢复分段', segEditTools.clearedAgain === 0 && segEditTools.afterUndo === segEditTools.initialCards, JSON.stringify(segEditTools));
+
   assert('无脚本异常', exceptions.length === 0, exceptions.join('; '));
 } catch (err) {
   failures.push('运行异常');

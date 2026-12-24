@@ -217,7 +217,7 @@ function readJson(file) {
   }
 }
 
-function readFileConfig() {
+export function readFileConfig() {
   const current = readJson(CONFIG_PATH);
   if (current) {
     configOrigin = 'file';
@@ -372,6 +372,7 @@ export function loadConfig() {
       base_url: String(entry.base_url || ''),
       model: String(entry.model || ''),
       app_id: String(entry.app_id || ''),
+      disable_thinking: entry.disable_thinking !== false,
       api_key: enc ? resolveTranslateKey(id, enc) : String(entry.api_key || ''),
       encrypted: Boolean(enc),
     };
@@ -445,7 +446,10 @@ export function publicConfig() {
             base_url: e.base_url,
             model: e.model,
             app_id: e.app_id,
+            disable_thinking: e.disable_thinking !== false,
             has_key: Boolean(e.api_key),
+            unlocked: Boolean(e.api_key),
+            key_saved: Boolean(e.encrypted || e.api_key),
             encrypted: Boolean(e.encrypted),
           },
         ]),
@@ -486,6 +490,7 @@ function mergeTranslateConfig(base, patch, passphrase) {
     if (typeof entry.base_url === 'string') next.base_url = entry.base_url.trim().replace(/\/+$/, '');
     if (typeof entry.model === 'string') next.model = entry.model.trim();
     if (typeof entry.app_id === 'string') next.app_id = entry.app_id.trim();
+    if (typeof entry.disable_thinking === 'boolean') next.disable_thinking = entry.disable_thinking;
     if (entry.clear_key) {
       delete next.api_key_enc;
       delete next.api_key;
@@ -498,6 +503,11 @@ function mergeTranslateConfig(base, patch, passphrase) {
         next.api_key_enc = encryptSecret(key, passphrase);
         delete next.api_key;
         unlockedTranslate.set(id, key);
+      } else if (passphrase && next.api_key_enc && !unlockedTranslate.has(id)) {
+        // 只填主密码、留空 Key：解锁已保存的密文到内存（不覆盖密文、不改密文内容）
+        const existing = decryptSecret(next.api_key_enc, passphrase);
+        if (!existing) throw new Error(`「${id}」的主密码不正确，无法解锁已保存的 Key`);
+        unlockedTranslate.set(id, existing);
       }
     }
     // 明文绝不落盘

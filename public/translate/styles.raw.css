@@ -423,6 +423,19 @@ body.cards-collapsed .split .cards {
   z-index: 5;
 }
 .pane-pdf .pane-head { background: color-mix(in srgb, var(--pdf-bg) 90%, transparent); border-bottom-color: color-mix(in srgb, var(--ink) 10%, transparent); }
+.edit-seg-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.edit-seg-bar[hidden] { display: none; }
+.edit-seg-bar .hint { color: var(--ink-3); }
 .group { display: flex; align-items: center; gap: 4px; }
 .page-label, .zoom-label {
   min-width: 52px;
@@ -1049,6 +1062,7 @@ body.hide-zh .card .zh, body.hide-zh .zh-box { display: none; }
 }
 .note { font-size: 11.5px; color: var(--ink-3); line-height: 1.65; margin: 4px 0 12px; }
 .modal-body > .switch { display: flex; margin: 2px 0 16px; font-size: 13px; color: var(--ink-2); }
+#cfgFields .cfg-thinking-switch { display: flex; margin: 2px 0 12px; color: var(--ink-2); line-height: 1.5; }
 .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .row .spacer { flex: 1; }
 .test-result { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
@@ -1091,4 +1105,67 @@ body.hide-zh .card .zh, body.hide-zh .zh-box { display: none; }
   .pane-pdf { flex: 1 1 55%; }
   .divider { display: none; }
   .hint { display: none; }
+}
+
+/* 独立公式卡片：展示原文公式、不自动送翻 */
+.card[data-kind="formula"] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--panel) 94%, var(--accent-soft, #eff6ff));
+}
+.card[data-kind="formula"] .en {
+  font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
+  font-size: calc(var(--card-font) - 0.5px);
+  line-height: 1.65;
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+.zh-skip {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted, #7b8494);
+}
+.blk.kind-formula {
+  border-style: dashed;
+}
+
+
+/* 顶栏当前翻译引擎徽标（可视化当前 provider，防止误用免费回退而不知情） */
+#engineBadge {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  font-size: 12px;
+  border: 1px solid var(--line);
+}
+#engineBadge.warn {
+  color: #b45309;
+  border-color: color-mix(in srgb, #d97706 55%, transparent);
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
+}
+[data-theme="dark"] #engineBadge.warn {
+  color: #fbbf24;
+}
+#btnTranslateAll.is-stop {
+  background: color-mix(in srgb, #dc2626 14%, var(--panel));
+  color: #dc2626;
+  border-color: color-mix(in srgb, #dc2626 45%, transparent);
+}
+
+/* 设置页测试/获取模型按钮行：窄面板自动换行，模型下拉支持手动输入 */
+.cfg-action-row {
+  flex-wrap: wrap;
+}
+#btnTest,
+#btnFetchModels {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#btnFetchModels[hidden] {
+  display: none !important;
+}
+.field input[list] {
+  cursor: text;
 }

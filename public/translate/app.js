@@ -1,5 +1,5 @@
 import * as pdfjsLib from '/vendor/pdfjs/pdf.min.mjs';
-import { extractPageBlocks, extractPageLines, buildBlocksFromGroups, buildBlocksFromSpans, toPublicBlocks, dropRunningHeaders, textInRect } from '../blocks.js';
+import { extractPageBlocks, extractPageLines, buildBlocksFromAiGroups, buildBlocksFromSpans, toPublicBlocks, dropRunningHeaders, textInRect } from '../blocks.js';
 import {
   getProject, putProject, getPdf, putPdf, delPdf, getLast, setLast, clearLast,
   listProjects, delProject, touchProject,
@@ -14,6 +14,7 @@ import { headingMatchScore } from '../pdfview.js';
 import { libraryState, refresh as refreshLibraryStore, markOpened } from '../library/store.js';
 import { importOnePdf, getImportPlacement, resolveImportFolder } from '../library/import.js';
 import { setActiveTrashCleaner } from '../library/actions.js';
+import { makeDialog, confirmAction } from '../library/dialogs.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -69,8 +70,13 @@ const state = {
   fontSize: 15,
   cfg: loadCfg(),
   serverKey: false,
+  envProviders: [],
   cfgStore: loadCfgStore(),
+  keepFormulas: prefs.keepFormulas === '1',
   lastProvider: '',
+  savedProvider: '',
+  activeBatches: new Set(),
+  modelLists: {},
   runs: 0,
   abortBatch: false,
   aiSegment: prefs.ai === '1',
@@ -147,7 +153,7 @@ const el = {
 /* ------------------------------------------------------------------ */
 /* 通用 UI                                                             */
 /* ------------------------------------------------------------------ */
-function toast(msg, kind = '') {
+function toast(msg, kind = '', durationMs = 3200) {
   const t = document.createElement('div');
   t.className = 'toast ' + kind;
   t.textContent = msg;
@@ -157,7 +163,7 @@ function toast(msg, kind = '') {
     t.style.transform = 'translateY(6px)';
     t.style.transition = 'opacity .25s, transform .25s';
     setTimeout(() => t.remove(), 260);
-  }, 3200);
+  }, durationMs);
 }
 
 /* ---------------------- 切换论文的整页蒙版（与精读页一致） ---------------------- */
@@ -259,18 +265,19 @@ async function saveCfg(cfg, passphrase = '') {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(data.error || `保存失败（HTTP ${resp.status}）`);
 
-  const clean = { ...cfg, apiKey: '' };
-  state.cfg = clean;
-  state.cfgStore = { ...state.cfgStore, [cfg.provider]: clean };
-  state.translateLocked = Boolean(data.translate?.locked);
-  applyServerTranslate({ providers: data.translate?.providers || {}, provider: cfg.provider });
+  await refreshTranslateConfig({ adoptProvider: true });
   refreshEngineHint();
   return data;
 }
 
-/** 服务端配置 → 内存：只拿地址/模型/has_key，Key 永远不取回 */
-function applyServerTranslate(j) {
+/**
+ * 服务端配置 → 内存：只拿地址/模型/has_key，Key 永远不取回。
+ * adoptProvider=true（启动、保存成功后）才用服务端已保存 provider 覆盖当前 state.cfg；
+ * adoptProvider=false（翻译前预检、解锁后刷新）只同步各服务商凭据状态，绝不打断用户当前选择。
+ */
+function applyServerTranslate(j, { adoptProvider = true } = {}) {
   if (!j) return;
+  if (Array.isArray(j.envProviders)) state.envProviders = j.envProviders;
   const providers = j.providers || {};
   const store = { ...state.cfgStore };
   for (const [id, e] of Object.entries(providers)) {
@@ -279,15 +286,180 @@ function applyServerTranslate(j) {
       baseUrl: e.base_url || '',
       model: e.model || '',
       appId: e.app_id || '',
+      disableThinking: e.disable_thinking !== false,
       apiKey: '',
       hasKey: Boolean(e.has_key),
+      keySaved: Boolean(e.key_saved || e.has_key),
+      locked: Boolean(e.locked ?? (e.encrypted && !e.has_key)),
+      usable: Boolean(e.usable ?? (e.has_key || state.envProviders.includes(id))),
     };
   }
   state.cfgStore = store;
   state.translateLocked = Boolean(j.locked);
-  const id = j.provider || state.cfg.provider || 'free';
-  const saved = store[id];
-  if (saved) state.cfg = { ...state.cfg, ...saved, provider: id };
+  if (adoptProvider) {
+    const prevId = state.cfg.provider;
+    const id = j.provider || prevId || 'free';
+    const saved = store[id] || {};
+    const meta = catByKey.get(id);
+    state.cfg = {
+      ...state.cfg,
+      ...saved,
+      provider: id,
+      apiKey: '',
+      baseUrl: saved.baseUrl || (id === prevId ? state.cfg.baseUrl : '') || meta?.defaults.baseUrl || '',
+      model: saved.model || (id === prevId ? state.cfg.model : '') || meta?.defaults.model || '',
+    };
+    state.savedProvider = id;
+  } else if (store[state.cfg.provider]) {
+    const cur = store[state.cfg.provider];
+    state.cfg = { ...state.cfg, hasKey: cur.hasKey, locked: cur.locked };
+  }
+  refreshEngineHint();
+}
+
+/** 重新拉取服务端翻译配置与解锁状态（不调用模型，不产生费用） */
+async function refreshTranslateConfig({ adoptProvider = false } = {}) {
+  try {
+    const r = await fetch('/api/translate/config');
+    if (!r.ok) return null;
+    const j = await r.json();
+    state.serverKey = Boolean(j.serverKey);
+    applyServerTranslate(j, { adoptProvider });
+    refreshEngineHint();
+    return j;
+  } catch {
+    return null;
+  }
+}
+
+/** 当前 provider 在服务端是否已有可直接用于翻译的凭据（已解锁 Key 或环境变量 Key） */
+function serverHasUsableKey(provider = state.cfg.provider) {
+  const meta = catByKey.get(provider);
+  if (!meta?.needsKey) return true;
+  const entry = state.cfgStore[provider] || {};
+  if (provider === 'baidu') {
+    const appId = entry.appId || (provider === state.cfg.provider ? state.cfg.appId : '');
+    return Boolean(entry.hasKey && appId);
+  }
+  return Boolean(entry.hasKey || state.envProviders.includes(provider));
+}
+
+/**
+ * 确保当前翻译引擎凭据可用。
+ * - 已可用：直接返回 'ok'
+ * - Key 已加密保存但未解锁（典型：服务重启后）：弹轻量主密码解锁框，解锁成功后自动返回 'ok' 继续翻译
+ * - 从未配置 Key：返回 'missing'（由调用方决定是否打开设置页）
+ * - 用户取消解锁：返回 'locked'（保持块原状态，不弹设置页）
+ */
+let unlockInFlight = null;
+async function ensureTranslateReady({ interactive = true } = {}) {
+  const meta = catByKey.get(state.cfg.provider);
+  if (!meta?.needsKey) return 'ok';
+  await refreshTranslateConfig();
+  if (serverHasUsableKey()) return 'ok';
+  const entry = state.cfgStore[state.cfg.provider] || {};
+  if (!entry.locked && !entry.keySaved) return 'missing';
+  if (!entry.locked && entry.keySaved) {
+    // 服务端标记已保存但当前无可用凭据（例如 env 也未配），交由用户重填或解锁
+    return 'missing';
+  }
+  if (!interactive) return 'locked';
+  if (!unlockInFlight) {
+    unlockInFlight = promptTranslateUnlock()
+      .finally(() => {
+        unlockInFlight = null;
+      });
+  }
+  return unlockInFlight;
+}
+
+/** 轻量主密码解锁框：只解锁服务端已有密文，不重填 Key、不弹完整设置页；返回 Promise<'ok'|'locked'|'missing'> */
+function promptTranslateUnlock() {
+  return new Promise((resolve) => {
+    const label = catByKey.get(state.cfg.provider)?.label || state.cfg.provider;
+    const dlg = makeDialog(
+      '解锁翻译 Key',
+      `<p class="lib-confirm-msg">${label} 的 API Key 已加密保存在本机，服务重启后需要输入主密码解锁到内存。</p>
+       <p class="lib-hint">不需要重填 Key，也不会修改已保存的接口地址和模型。解锁后自动继续刚才的翻译。</p>
+       <label class="field lib-field"><span>主密码</span>
+         <input id="trUnlockPass" type="password" autocomplete="off" placeholder="输入保存 Key 时设置的主密码" />
+       </label>
+       <p class="lib-inline-error" id="trUnlockErr" hidden></p>`,
+      {
+        footHtml: `<button type="button" class="btn ghost" data-u="settings">去设置页换 Key</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn ghost" data-u="cancel">取消</button>
+          <button type="button" class="btn primary" data-u="ok">解锁并继续</button>`,
+      },
+    );
+    let done = false;
+    const finish = (v, close = true) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+      if (close && dlg.open) dlg.close();
+    };
+    const input = dlg.querySelector('#trUnlockPass');
+    const errEl = dlg.querySelector('#trUnlockErr');
+    const okBtn = dlg.querySelector('[data-u="ok"]');
+
+    const submit = async () => {
+      const pass = String(input.value || '');
+      if (!pass) {
+        errEl.textContent = '请输入主密码';
+        errEl.hidden = false;
+        input.focus();
+        return;
+      }
+      okBtn.disabled = true;
+      okBtn.textContent = '解锁中…';
+      errEl.hidden = true;
+      try {
+        const r = await fetch('/api/config/unlock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ passphrase: pass }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) {
+          errEl.textContent = j.error || '解锁失败，请检查主密码';
+          errEl.hidden = false;
+          okBtn.disabled = false;
+          okBtn.textContent = '解锁并继续';
+          input.select();
+          return;
+        }
+        await refreshTranslateConfig();
+        if (!serverHasUsableKey()) {
+          errEl.textContent = '主密码正确，但当前服务商的 Key 未随之解锁，请到设置页确认该服务商已保存 Key';
+          errEl.hidden = false;
+          okBtn.disabled = false;
+          okBtn.textContent = '解锁并继续';
+          return;
+        }
+        finish('ok');
+        toast('翻译 Key 已解锁，继续翻译', 'ok');
+      } catch (e) {
+        errEl.textContent = e.message || '网络请求失败';
+        errEl.hidden = false;
+        okBtn.disabled = false;
+        okBtn.textContent = '解锁并继续';
+      }
+    };
+
+    dlg.querySelector('[data-u="cancel"]').onclick = () => finish('locked');
+    dlg.querySelector('[data-u="settings"]').onclick = () => finish('missing');
+    okBtn.onclick = submit;
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+    });
+    dlg.addEventListener('close', () => finish('locked', false), { once: true });
+    dlg.showModal();
+    input.focus();
+  });
 }
 
 function loadCfgStore() {
@@ -312,14 +484,29 @@ function loadCfgStore() {
 /** 设置按钮上显示当前引擎，便于确认"到底在用哪家" */
 function refreshEngineHint() {
   const meta = catByKey.get(state.cfg.provider);
+  const label = meta ? meta.label : state.cfg.provider;
   const btn = document.querySelector('#view-translate [data-topbar-settings]');
-  if (btn) btn.title = `翻译设置 · 当前：${meta ? meta.label : state.cfg.provider}`;
+  if (btn) btn.title = `翻译设置 · 当前：${label}`;
+  const badge = document.getElementById('engineBadge');
+  if (!badge) return;
+  const shortName = state.cfg.provider === 'free' ? '免费自动' : label.split('（')[0];
+  const isAi = meta && (meta.kind === 'openai' || meta.kind === 'gemini' || meta.kind === 'claude');
+  const model = isAi ? state.cfg.model || meta?.defaults?.model || '' : '';
+  badge.textContent = model ? `${shortName} · ${model}` : shortName;
+  const entry = state.cfgStore[state.cfg.provider] || {};
+  const needsKey = Boolean(meta?.needsKey);
+  const locked = needsKey && Boolean(entry.locked && !entry.hasKey);
+  const missingKey = needsKey && !serverHasUsableKey(state.cfg.provider) && !locked;
+  badge.classList.toggle('warn', locked || missingKey);
+  if (locked) badge.title = `当前引擎：${label}\nAPI Key 已加密保存但未解锁（点此输入主密码解锁或修改设置）`;
+  else if (missingKey) badge.title = `当前引擎：${label}\n尚未配置可用 API Key，点击打开翻译设置`;
+  else badge.title = `当前翻译引擎：${label}${state.cfg.model ? `\n模型：${state.cfg.model}` : ''}\n点击修改翻译设置`;
 }
 function cfgUsable() {
   const meta = catByKey.get(state.cfg.provider);
   if (!meta) return true;
   if (!meta.needsKey) return true;
-  return Boolean(state.cfg.apiKey || state.cfg.appId || state.serverKey);
+  return serverHasUsableKey(state.cfg.provider);
 }
 
 /* ------------------------------------------------------------------ */
@@ -683,6 +870,7 @@ function resetDoc({ skipFlush = false } = {}) {
   }
   if (io) io.disconnect();
   state.abortBatch = true; // 停掉还在跑的翻译批次（worker 也会按 docId 自行退出）
+  stopAllTranslations({ silent: true });
   state.doc = null;
   state.pages = [];
   state.blocks = [];
@@ -711,6 +899,8 @@ function resetDoc({ skipFlush = false } = {}) {
   $('#btnEdit')?.classList.remove('primary');
   const undoBtn = $('#btnUndo');
   if (undoBtn) undoBtn.hidden = true;
+  const editSegBar = $('#editSegBar');
+  if (editSegBar) editSegBar.hidden = true;
   const modeSw = $('#modeSwitch');
   if (modeSw) {
     modeSw.hidden = true;
@@ -748,10 +938,12 @@ async function buildDocumentBlocks() {
   for (const p of state.pages) {
     try {
       const tc = await p.page.getTextContent();
+      const blockOpts = { joinFormulas: !state.keepFormulas };
       if (!useAI) {
-        const res = extractPageBlocks(tc, p.base.w, p.base.h);
+        const res = extractPageBlocks(tc, p.base.w, p.base.h, blockOpts);
         p.blocks = res.blocks;
         p.lines = res.lines;
+        p.candidateLines = (p.lines || []).filter((l) => !l.skip);
         p.preBlocks = res.preBlocks;
         p.dominant = res.stats ? res.stats.dominant : 10;
         p.columns = res.columns;
@@ -763,11 +955,18 @@ async function buildDocumentBlocks() {
       }
       const res = extractPageLines(tc, p.base.w, p.base.h);
       p.lines = res.lines;
+      p.candidateLines = (p.lines || []).filter((l) => !l.skip);
       p.preBlocks = res.preBlocks;
       p.dominant = res.dominant;
       p.columns = res.columns;
-      p.heuristic = extractPageBlocks(tc, p.base.w, p.base.h).blocks;
-      p.blocks = p.heuristic;
+      p.heuristic = extractPageBlocks(tc, p.base.w, p.base.h, blockOpts).blocks;
+      // 纯图表/表格页没有候选正文行时直接不产出待翻译块，不浪费模型请求
+      if (!p.candidateLines.length) {
+        p.blocks = [];
+        p.aiOk = true;
+      } else {
+        p.blocks = p.heuristic;
+      }
       p.items = res.items || [];
       p.turned = res.turnedItems || [];
       p.gutter = res.gutter;
@@ -780,38 +979,51 @@ async function buildDocumentBlocks() {
 
   if (!useAI) return;
 
-  const queue = state.pages.filter((p) => p.lines && p.lines.length);
+  const queue = state.pages.filter((p) => p.candidateLines && p.candidateLines.length);
   const total = queue.length;
   let done = 0;
   let failed = 0;
   let aborted = false;
 
+  const segOnePage = async (p) => {
+    const r = await fetch('/api/translate/segment', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ lines: p.candidateLines, columns: p.columns, config: state.cfg }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const err = new Error(data.message || `分段失败 (${r.status})`);
+      err.status = r.status;
+      err.code = data.error;
+      throw err;
+    }
+    return data.groups;
+  };
+
+  const lockedPages = [];
   const worker = async () => {
     while (queue.length && !aborted) {
       const p = queue.shift();
       setBusy(`AI 分段 ${Math.min(done + 1, total)}/${total}（失败会自动用规则兜底）`);
       try {
-        const r = await fetch('/api/translate/segment', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ lines: p.lines, columns: p.columns, config: state.cfg }),
-        });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          const err = new Error(data.message || `分段失败 (${r.status})`);
-          err.status = r.status;
-          throw err;
-        }
-        const blocks = buildBlocksFromGroups(p.lines, data.groups, p.dominant);
-        p.blocks = toPublicBlocks(blocks, p.preBlocks);
+        const groups = await segOnePage(p);
+        p.blocks = toPublicBlocks(
+          buildBlocksFromAiGroups(p.candidateLines || [], groups, p.dominant, { joinFormulas: !state.keepFormulas }),
+          [],
+        );
         p.aiOk = true;
       } catch (e) {
-        failed++;
-        p.aiError = e.message;
-        p.blocks = p.heuristic || p.blocks;
-        if (e.status === 400 || e.status === 401) {
-          aborted = true;
-          toast(e.message, 'err');
+        if (e.status === 423 || e.code === 'translate_key_locked') {
+          lockedPages.push(p);
+        } else {
+          failed++;
+          p.aiError = e.message;
+          p.blocks = p.heuristic || p.blocks;
+          if ([400, 401, 402, 403, 404].includes(e.status)) {
+            aborted = true;
+            toast(e.message, 'err');
+          }
         }
       } finally {
         done++;
@@ -820,8 +1032,39 @@ async function buildDocumentBlocks() {
   };
 
   await Promise.all([worker(), worker()]);
+
+  // 服务重启后翻译 Key 未解锁：弹一次主密码解锁，成功后把这批页重新交给 AI 分段
+  if (lockedPages.length && !aborted) {
+    const ready = await ensureTranslateReady({ interactive: true });
+    if (ready === 'ok') {
+      const retryQueue = lockedPages.slice();
+      failed += retryQueue.length; // 先计入，成功的逐页扣回
+      while (retryQueue.length) {
+        const p = retryQueue.shift();
+        try {
+          const groups = await segOnePage(p);
+          p.blocks = toPublicBlocks(
+            buildBlocksFromAiGroups(p.candidateLines || [], groups, p.dominant, { joinFormulas: !state.keepFormulas }),
+            [],
+          );
+          p.aiOk = true;
+          failed--;
+        } catch (e2) {
+          p.aiError = e2.message;
+          p.blocks = p.heuristic || p.blocks;
+        }
+      }
+    } else {
+      failed += lockedPages.length;
+      for (const p of lockedPages) p.blocks = p.heuristic || p.blocks;
+    }
+  }
+
   setBusy(null);
-  if (failed && !aborted) toast(`${failed} 页 AI 分段失败，已用规则切分`, 'err');
+  if (failed > 0 && !aborted) {
+    const firstErr = (state.pages.find((p) => p.aiError)?.aiError || '').replace(/\s+/g, ' ').slice(0, 140);
+    toast(`${failed} 页 AI 分段失败，已用规则切分${firstErr ? `（原因：${firstErr}）` : ''}`, 'err', 9000);
+  }
 }
 
 /** 过滤掉不该翻译的块，编号，重建版面与卡片 */
@@ -836,10 +1079,20 @@ function applyBlocks() {
   state.formulaCount = 0;
 
   for (const p of state.pages) {
-    const all = (p.blocks || []).map((b) => ({ ...b, page: p.num, status: 'idle', zh: null, err: null }));
-    p.rawBlocks = all;// 未过滤的原始块，手动分段以它为准
-    // 图内标注、独立公式不进右栏（逐条翻译没有意义），只保留正文、标题、图注
-    const keep = all.filter((b) => b.kind !== 'annotation' && b.kind !== 'formula');
+    const all = (p.blocks || []).map((b) => ({
+      ...b,
+      page: p.num,
+      extraBoxes: Array.isArray(b.extraBoxes)
+        ? b.extraBoxes.map((eb) => ({ ...eb, page: eb.page ?? p.num }))
+        : b.extraBoxes,
+      status: b.kind === 'formula' ? 'skip' : 'idle',
+      zh: null,
+      err: null,
+    }));
+    p.rawBlocks = all; // 未过滤的原始块，手动分段以它为准
+    // 图内标注不进右栏；独立公式默认不单独送翻（跨公式断句已在 blocks.js 接回），
+    // 开启「保留独立公式卡片」后作为 skip 状态卡片展示原文，不占翻译额度
+    const keep = all.filter((b) => b.kind !== 'annotation' && (state.keepFormulas || b.kind !== 'formula'));
     state.annoCount += all.filter((b) => b.kind === 'annotation').length;
     state.formulaCount += all.filter((b) => b.kind === 'formula').length;
     p.blocks = keep;
@@ -862,7 +1115,7 @@ function applyBlocks() {
     keep.forEach((b, i) => {
       b.id = `p${p.num}b${i}`;
       b.idx = i;
-      if (!b.zh && zhByText.has(b.text)) {
+      if (b.kind !== 'formula' && !b.zh && zhByText.has(b.text)) {
         b.zh = zhByText.get(b.text);
         b.status = 'done';
       }
@@ -912,7 +1165,10 @@ function groupsOf(p) {
     // 顺序照抄原始切分结果（已经是阅读顺序）；区域块按纵向位置插进去
     p.groups = (p.rawBlocks || p.blocks || [])
       .filter((b) => b.from && b.to && b.kind !== 'annotation')
-      .map((b) => ({ spans: [[b.from, b.to]], type: b.kind }));
+      .map((b) => ({
+        spans: Array.isArray(b.spans) && b.spans.length ? b.spans.map((sp) => [...sp]) : [[b.from, b.to]],
+        type: b.kind,
+      }));
     for (const a of p.areas || []) {
       if (a && a.text) insertGroupByY(p, { area: { ...a }, type: a.kind || 'body', lines: a.lines });
     }
@@ -1905,6 +2161,131 @@ function splitAt(b, lineNo) {
   logCorrection('split', p, tail);
   state.splittingId = null;
   applyEdit(p);
+}
+
+/** 批量分段操作（全部清除 / 重新规则分段）后统一重建与落库，保持当前滚动位置 */
+function refreshAfterSegBatch() {
+  clearLineSel(true);
+  clearSelection();
+  state.splittingId = null;
+  state.orderDraft.clear();
+  state.orderPage = 0;
+  const keepY = el.pdfScroll.scrollTop;
+  const keepCards = el.cards.scrollTop;
+  saveOverrides();
+  applyBlocks();
+  el.pdfScroll.scrollTop = keepY;
+  el.cards.scrollTop = keepCards;
+  updatePageLabel();
+  renderCorrBadge();
+  renderSelBar();
+  renderLineBar();
+  renderOrderBar();
+  refreshOrderMarks();
+}
+
+let bulkSegBusy = false;
+
+/** 全部清除：清空整篇所有页的分段（可撤销，也可随后重新规则分段） */
+async function clearAllSegments() {
+  if (!state.pages.length) {
+    toast('请先打开论文', 'err');
+    return;
+  }
+  const totalSeg = state.blocks.length;
+  const ok = await confirmAction({
+    title: '全部清除分段',
+    message: `确定清空整篇 ${state.pages.length} 页的全部段落吗（当前共 ${totalSeg} 段）？`,
+    detail: '清空后左侧不再标出段落、右侧卡片清空，便于用「按行 / 按区域」从零手动分段。已存在的译文仍会留在服务端翻译缓存中。操作可点「撤销」回退。',
+    confirmText: '全部清除',
+    danger: true,
+  });
+  if (!ok || !state.doc) return;
+
+  stopAllTranslations({ silent: true });
+  snapshotUndoMulti(state.pages);
+  for (const p of state.pages) {
+    p.groups = [];
+    p.areas = [];
+    p.orderLocked = false;
+    p.groupsEdited = true;
+    p.blocks = [];
+    if (p.lines?.length) rebuildPage(p);
+    p.blocks = [];
+  }
+  refreshAfterSegBatch();
+  toast(`已清空全部 ${state.pages.length} 页分段（原 ${totalSeg} 段）。可点「撤销」恢复，或点「重新规则分段」重新切分`, '', 6000);
+}
+
+/** 重新规则分段：丢弃 AI 分组与全部手动覆盖，重新跑本地规则切分整篇，并关闭 AI 分段开关 */
+async function reruleSegmentAll() {
+  if (bulkSegBusy) return;
+  if (!state.doc || !state.pages.length) {
+    toast('请先打开论文', 'err');
+    return;
+  }
+  const ok = await confirmAction({
+    title: '重新规则分段',
+    message: `确定用本地规则重新切分整篇 ${state.pages.length} 页吗？`,
+    detail: '会清除所有手动合并/拆分/删除与手动顺序，并替换当前 AI 分段结果，同时关闭顶栏「AI 分段」开关。不调用大模型、不消耗 token，操作可撤销。',
+    confirmText: '重新规则分段',
+  });
+  if (!ok || !state.doc) return;
+
+  bulkSegBusy = true;
+  const docRef = state.doc;
+  const btn = $('#btnRuleSegAll');
+  if (btn) btn.disabled = true;
+  stopAllTranslations({ silent: true });
+  setBusy('正在按规则重新切分…');
+  try {
+    const blockOpts = { joinFormulas: !state.keepFormulas };
+    const results = [];
+    for (const p of state.pages) {
+      if (state.doc !== docRef) return; // 切分期间切换了文档则中止写回
+      try {
+        const tc = await p.page.getTextContent();
+        results.push({ p, res: extractPageBlocks(tc, p.base.w, p.base.h, blockOpts) });
+      } catch (e) {
+        console.warn('规则重切页面失败', p.num, e);
+        results.push({ p, res: null });
+      }
+    }
+    snapshotUndoMulti(state.pages);
+    let okPages = 0;
+    for (const { p, res } of results) {
+      p.groups = null;
+      p.rawBlocks = null;
+      p.areas = [];
+      p.orderLocked = false;
+      p.groupsEdited = false;
+      p.aiOk = false;
+      delete p.aiError;
+      if (res) {
+        p.lines = res.lines;
+        p.candidateLines = (res.lines || []).filter((l) => !l.skip);
+        p.preBlocks = res.preBlocks;
+        p.dominant = res.stats ? res.stats.dominant : 10;
+        p.columns = res.columns;
+        p.items = res.items || [];
+        p.turned = res.turnedItems || [];
+        p.gutter = res.gutter;
+        p.blocks = res.blocks;
+        okPages++;
+      }
+    }
+    dropRunningHeaders(state.pages);
+    state.aiSegment = false;
+    setPref('ai', '0');
+    if (el.aiSegment) el.aiSegment.checked = false;
+    refreshAfterSegBatch();
+    toast(`已用规则重新切分 ${okPages} 页，并清除全部手动分段覆盖（未消耗模型 token）`, 'ok');
+    setTimeout(maybeAutoTranslate, 200);
+  } finally {
+    if (btn) btn.disabled = false;
+    bulkSegBusy = false;
+    setBusy(null);
+  }
 }
 
 function undoEdit() {
@@ -2915,7 +3296,8 @@ function createBlockEls(p) {
 
 function blockClass(b) {
   let c = 'blk';
-  if (b.status !== 'done') c += ' untranslated';
+  if (b.kind === 'formula') c += ' kind-formula';
+  if (b.status !== 'done' && b.status !== 'skip') c += ' untranslated';
   if (state.activeId === b.id) c += ' active';
   if (state.selected.has(b.id)) c += ' sel';
   return c;
@@ -3267,8 +3649,11 @@ function buildCards() {
     const btnRetry = document.createElement('button');
     btnRetry.className = 'mini';
     btnRetry.dataset.act = 'retry';
-    btnRetry.textContent = '重译';
-    btnRetry.title = '跳过缓存，重新调用模型翻译本段（可能产生费用）';
+    btnRetry.textContent = b.kind === 'formula' ? '试译' : '重译';
+    btnRetry.title =
+      b.kind === 'formula'
+        ? '公式默认不自动翻译；点此手动调用模型试译本段'
+        : '跳过缓存，重新调用模型翻译本段（可能产生费用）';
     const btnCopy = document.createElement('button');
     btnCopy.className = 'mini';
     btnCopy.dataset.act = 'copy';
@@ -3365,7 +3750,7 @@ function buildCards() {
       if (act === 'retry') {
         ev.stopPropagation();
         b.status = 'idle';
-        translateBlocks([b], { fresh: true });
+        translateBlocks([b], { fresh: true, includeFormula: true });
         return;
       }
       if (act === 'order') {
@@ -3431,7 +3816,12 @@ function renderZh(b) {
   if (!card) return;
   const box = card.querySelector('.zh-box');
   box.innerHTML = '';
-  if (b.status === 'done' && b.zh) {
+  if (b.kind === 'formula' && b.status === 'skip') {
+    const d = document.createElement('div');
+    d.className = 'zh-skip';
+    d.textContent = '独立公式 · 已保留位置，不参与自动翻译（可点上方「试译」单独翻）';
+    box.appendChild(d);
+  } else if (b.status === 'done' && b.zh) {
     const d = document.createElement('div');
     d.className = 'zh-done';
     d.textContent = b.zh;
@@ -3731,19 +4121,124 @@ function maybeAutoTranslate() {
 /* ------------------------------------------------------------------ */
 /* 翻译                                                                */
 /* ------------------------------------------------------------------ */
-async function translateBlocks(list, opts = {}) {
-  const todo = list.filter((b) => b.status !== 'done' && b.status !== 'pending');
-  if (!todo.length) return;
-  // 绑定发起时的文档：结果回来时可能已经切到别的论文，不能把 A 的译文写进 B
-  const docId = state.docId;
+function supportsModelList(meta) {
+  return Boolean(meta && ['openai', 'gemini', 'claude'].includes(meta.kind));
+}
 
-  if (!cfgUsable()) {
-    openSettings();
-    toast('请先配置翻译引擎（API Key）', 'err');
-    return;
+function fillModelDatalist(providerKey, models) {
+  const dl = document.getElementById('cfgModelList');
+  if (!dl || $('#cfgProvider')?.value !== providerKey) return;
+  dl.innerHTML = '';
+  for (const id of models || []) {
+    const opt = document.createElement('option');
+    opt.value = String(id);
+    dl.appendChild(opt);
+  }
+  // 当前模型为空时自动带出列表第一项，已有值则保留用户选择不覆盖
+  if (models?.length) {
+    const input = document.querySelector('#cfgFields input[data-key="model"]');
+    if (input && !input.value.trim()) {
+      input.value = models[0];
+      if (state.cfg.provider === providerKey) {
+        state.cfg.model = models[0];
+        refreshEngineHint();
+      }
+    }
+  }
+}
+
+async function postTranslateJson(path, payload, { timeoutMs = 90000, timeoutMsg = '请求超时' } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.message || (data.error && !/^[a-z_]+$/.test(data.error) ? data.error : '') || `请求失败（HTTP ${resp.status}）`;
+      const err = new Error(msg);
+      err.status = resp.status;
+      err.code = data.error;
+      throw err;
+    }
+    return data;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(timeoutMsg);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 设置页内临时为某个服务商解锁 Key（不切换已保存引擎），成功后返回 'ok' */
+async function unlockForProviderInForm(providerKey) {
+  const prevProvider = state.cfg.provider;
+  state.cfg.provider = providerKey;
+  try {
+    return await ensureTranslateReady({ interactive: true });
+  } finally {
+    state.cfg.provider = prevProvider;
+    refreshEngineHint();
+  }
+}
+function stopAllTranslations({ silent = false } = {}) {
+  if (!state.activeBatches.size) return;
+  for (const batch of state.activeBatches) {
+    batch.stopped = true;
+    for (const ctrl of batch.controllers) {
+      try { ctrl.abort(); } catch { /* ignore */ }
+    }
+    batch.controllers.clear();
+  }
+  if (!silent) toast('正在停止翻译剩余批次…');
+}
+
+function syncTranslateAllButton() {
+  const btn = $('#btnTranslateAll');
+  if (!btn) return;
+  if (state.activeBatches.size > 0) {
+    btn.textContent = '停止翻译';
+    btn.classList.add('is-stop');
+    btn.disabled = false;
+    btn.title = '停止尚未发出的翻译批次，并取消进行中的请求';
+  } else {
+    btn.textContent = '翻译全文';
+    btn.classList.remove('is-stop');
+    btn.disabled = !state.blocks.length;
+    btn.title = '翻译全部未翻译的正文段落';
+  }
+}
+
+async function translateBlocks(list, opts = {}) {
+  const todo = list.filter(
+    (b) => b.status !== 'done' && b.status !== 'pending' && (opts.includeFormula || b.kind !== 'formula'),
+  );
+  if (!todo.length) return;
+
+  // 凭据预检（在任何块状态变更之前）：Key 已加密保存但未解锁时先弹主密码解锁并自动续翻；
+  // 只有从未配置 Key 或用户在解锁框主动选择「去设置页换 Key」时才打开完整设置页。
+  const meta = catByKey.get(state.cfg.provider);
+  if (meta?.needsKey) {
+    const ready = await ensureTranslateReady({ interactive: true });
+    if (ready === 'missing') {
+      openSettings();
+      toast('请先配置翻译引擎（API Key）；若已保存过 Key，也可在设置页输入主密码直接解锁', 'err');
+      return;
+    }
+    if (ready !== 'ok') return;
   }
 
+  // 绑定发起时的文档：结果回来时可能已经切到别的论文，不能把 A 的译文写进 B
+  const docId = state.docId;
+  const batch = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, stopped: false, controllers: new Set() };
+  state.activeBatches.add(batch);
   state.abortBatch = false;
+  syncTranslateAllButton();
+
   todo.forEach((b) => {
     b.status = 'pending';
     b.err = null;
@@ -3756,34 +4251,48 @@ async function translateBlocks(list, opts = {}) {
   const CHUNK = 8;
   const CONCURRENCY = 3;
   let cursor = 0;
+  let consecutiveFailBatches = 0;
+  let batchErrorNotified = false;
 
-  const worker = async () => {
-    while (!state.abortBatch && state.docId === docId) {
-      const start = cursor;
-      cursor += CHUNK;
-      if (start >= todo.length) return;
-      const slice = todo.slice(start, start + CHUNK);
-      await runBatch(slice);
-    }
+  const notifyFatalOnce = (msg) => {
+    if (batchErrorNotified) return;
+    batchErrorNotified = true;
+    toast(msg, 'err');
+  };
+
+  const restoreIdle = (items) => {
+    items.forEach((b) => {
+      if (b.status === 'pending') {
+        b.status = b.zh ? 'done' : 'idle';
+        b.err = null;
+        renderZh(b);
+        refreshBlockClass(b);
+      }
+    });
   };
 
   const runBatch = async (slice) => {
+    const ctrl = new AbortController();
+    batch.controllers.add(ctrl);
+    const timer = setTimeout(() => ctrl.abort(), 210000);
+    let successCount = 0;
     try {
       const resp = await fetch('/api/translate/batch', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
+        signal: ctrl.signal,
         body: JSON.stringify({ texts: slice.map((b) => b.text), config: state.cfg, fresh: Boolean(opts.fresh) }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const err = new Error(data.message || `请求失败 (${resp.status})`);
+        const msg = data.message || (data.error && !/^[a-z_]+$/.test(data.error) ? data.error : '') || `翻译请求失败（HTTP ${resp.status}）`;
+        const err = new Error(msg);
         err.status = resp.status;
         err.code = data.error;
         throw err;
       }
-      // 文档已经切走：这批结果直接丢弃（旧块对象随后被 GC，不会污染新文档）
-      if (state.docId !== docId) {
-        state.abortBatch = true;
+      if (state.docId !== docId || batch.stopped) {
+        restoreIdle(slice);
         return;
       }
       slice.forEach((b, k) => {
@@ -3792,51 +4301,89 @@ async function translateBlocks(list, opts = {}) {
           b.zh = String(zh).trim();
           b.status = 'done';
           state.zhMap.set(b.text, b.zh);
+          successCount++;
         } else {
           b.status = 'error';
-          b.err = '模型未返回该段译文';
+          b.err = data.errorSample || '模型未返回该段译文';
         }
         renderZh(b);
         refreshBlockClass(b);
       });
+      if (successCount > 0) consecutiveFailBatches = 0;
+      else consecutiveFailBatches++;
+      if (data.stats?.failed && data.errorSample && !batchErrorNotified) {
+        notifyFatalOnce(`部分段落未译出：${data.errorSample}`);
+      }
     } catch (e) {
-      if (state.docId === docId) {
+      const isAbort = e.name === 'AbortError';
+      if (batch.stopped || state.docId !== docId) {
+        restoreIdle(slice);
+      } else {
+        const msg = isAbort ? '翻译请求超时（210s）：模型响应过慢或网络不稳定，建议稍后重试' : e.message || '翻译请求失败';
         slice.forEach((b) => {
           if (b.status === 'pending') {
             b.status = 'error';
-            b.err = e.message;
+            b.err = msg;
           }
           renderZh(b);
           refreshBlockClass(b);
         });
+        consecutiveFailBatches++;
       }
-      if (e.status === 401 || e.status === 403 || e.code === 'missing_api_key') {
-        state.abortBatch = true;
-        openSettings();
-        toast(e.message, 'err');
+      if (!batch.stopped && state.docId === docId) {
+        const st = Number(e.status || (isAbort ? 504 : 0));
+        // 鉴权/欠费/模型地址错/锁定/限流：立即停止本批剩余队列，toast 说明原因，不强行弹设置页打断阅读
+        if ([401, 402, 403, 404, 423, 429].includes(st) || e.code === 'missing_api_key' || e.code === 'translate_key_locked') {
+          batch.stopped = true;
+          notifyFatalOnce(`${e.message || '模型服务请求失败'}（已暂停剩余批次，可修正后点重译）`);
+        } else if (consecutiveFailBatches >= 3) {
+          batch.stopped = true;
+          notifyFatalOnce(`连续多批翻译失败，已自动暂停（原因：${e.message || '网络/服务异常'}）`);
+        }
       }
     } finally {
+      clearTimeout(timer);
+      batch.controllers.delete(ctrl);
       progressTick(slice.length);
       if (state.docId === docId) scheduleProjectSave();
+    }
+  };
+
+  const worker = async () => {
+    while (!batch.stopped && state.docId === docId) {
+      const start = cursor;
+      cursor += CHUNK;
+      if (start >= todo.length) return;
+      await runBatch(todo.slice(start, start + CHUNK));
     }
   };
 
   try {
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
   } finally {
+    // 手动停止、熔断或切文档退出时，把仍是 pending 的块复位，绝不卡在「翻译中」
+    todo.forEach((b) => {
+      if (b.status === 'pending') {
+        b.status = b.zh ? 'done' : 'idle';
+        b.err = null;
+        if (state.docId === docId) { renderZh(b); refreshBlockClass(b); }
+      }
+    });
+    state.activeBatches.delete(batch);
     progressEnd();
+    syncTranslateAllButton();
     if (state.docId === docId) flushProjectSave();
   }
 
   const failed = todo.filter((b) => b.status === 'error').length;
-  if (failed && !state.abortBatch && state.docId === docId) {
+  if (failed && !batch.stopped && state.docId === docId && !batchErrorNotified) {
     toast(`${failed} 段翻译失败，可点击「重译」重试`, 'err');
   }
 }
 
 async function translateAll() {
   if (!state.blocks.length) return;
-  const idle = state.blocks.filter((b) => b.status !== 'done');
+  const idle = state.blocks.filter((b) => b.status !== 'done' && b.kind !== 'formula');
   if (!idle.length) {
     toast('全文已翻译完成', 'ok');
     return;
@@ -3999,7 +4546,84 @@ function fillTranslationSettings() {
 
   renderCfgFields();
   $('#cfgRemember').checked = state.rememberDoc;
+  if ($('#cfgKeepFormulas')) $('#cfgKeepFormulas').checked = Boolean(state.keepFormulas);
   showStoreInfo();
+}
+
+/** 设置页「当前服务商 Key 状态」栏与解锁按钮的显示 */
+function renderKeyStatusBar() {
+  const bar = $('#cfgKeyBar');
+  const stateText = $('#cfgKeyState');
+  const btn = $('#btnUnlockSavedKey');
+  if (!bar || !stateText || !btn) return;
+  const id = $('#cfgProvider').value || state.cfg.provider;
+  const meta = catByKey.get(id);
+  if (!meta?.needsKey) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const saved = state.cfgStore[id] || {};
+  stateText.className = 'key-state';
+  if (saved.hasKey) {
+    stateText.textContent = '状态：Key 已在服务端解锁，可直接翻译';
+    stateText.classList.add('ok');
+    btn.hidden = true;
+  } else if (saved.locked || saved.keySaved) {
+    stateText.textContent = '状态：Key 已加密保存，服务重启后尚未解锁（在上方填主密码后点右侧解锁）';
+    stateText.classList.add('warn');
+    btn.hidden = false;
+  } else if (state.envProviders.includes(id)) {
+    stateText.textContent = '状态：使用服务端环境变量中的 Key，可直接翻译';
+    stateText.classList.add('ok');
+    btn.hidden = true;
+  } else {
+    stateText.textContent = '状态：尚未保存 API Key';
+    btn.hidden = true;
+  }
+}
+
+async function unlockSavedKeyFromPassphrase(rawPass) {
+  const pass = String(rawPass || '');
+  if (!pass) {
+    toast('请先在「主密码」输入框填写密码', 'err');
+    $('#cfgPass')?.focus();
+    return false;
+  }
+  try {
+    const r = await fetch('/api/config/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: pass }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      const msg = j.error || '解锁失败：主密码不正确';
+      toast(msg, 'err');
+      return false;
+    }
+    await refreshTranslateConfig();
+    renderKeyStatusBar();
+    const note = $('#cfgNote');
+    if (note && serverHasUsableKey($('#cfgProvider').value)) {
+      note.classList.remove('warn');
+      note.textContent = 'Key 已解锁到服务端内存（本次运行有效），现在关闭设置即可直接翻译或点重译。';
+    }
+    toast('翻译 Key 已解锁，可直接翻译或点重译', 'ok');
+    return true;
+  } catch (e) {
+    toast(e.message || '解锁请求失败', 'err');
+    return false;
+  }
+}
+
+/** 切换「保留独立公式卡片」后立即按新策略重排当前文档（译文按文本接回不丢） */
+function applyKeepFormulasPref(on) {
+  const next = Boolean(on);
+  setPref('keepFormulas', next ? '1' : '0');
+  if (state.keepFormulas === next) return;
+  state.keepFormulas = next;
+  if (state.doc && state.pages.length) applyBlocks();
 }
 
 function openSettings() {
@@ -4077,13 +4701,56 @@ function renderCfgFields() {
     input.spellcheck = false;
     if (f.type === 'password') input.autocomplete = 'off';
     input.placeholder =
-      f.key === 'apiKey' && saved.hasKey
-        ? '已保存（留空表示不修改）'
-        : f.placeholder || meta.defaults[f.key] || '';
+      f.key !== 'apiKey'
+        ? f.placeholder || meta.defaults[f.key] || ''
+        : saved.locked
+          ? '已加密保存（待解锁）：填下方主密码解锁即可，无需重填 Key'
+          : saved.hasKey
+            ? '已保存并解锁（留空表示不修改）'
+            : state.envProviders.includes(key)
+              ? '已使用环境变量 Key（留空沿用）'
+              : f.placeholder || '';
     input.value = f.key === 'apiKey' ? '' : state.cfg[f.key] ?? meta.defaults[f.key] ?? '';
+    if (f.key === 'model' && supportsModelList(meta)) {
+      input.setAttribute('list', 'cfgModelList');
+      input.autocomplete = 'off';
+      input.title = '可下拉选择已获取的模型，也可直接手动输入模型名';
+    }
     label.append(span, input);
     box.appendChild(label);
   }
+
+  // AI 大模型：关闭思考过程开关（推理模型直接输出结果，更快更省 token）
+  if (['openai', 'gemini', 'claude'].includes(meta.kind)) {
+    const lab = document.createElement('label');
+    lab.className = 'switch cfg-thinking-switch';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.dataset.key = 'disableThinking';
+    const cur = state.cfg.provider === key && state.cfg.disableThinking !== undefined
+      ? state.cfg.disableThinking
+      : saved.disableThinking;
+    cb.checked = cur !== undefined ? Boolean(cur) : true;
+    cb.title = '发送关闭思考参数（如 thinking=disabled / enable_thinking=false），让推理模型跳过思考直接输出结果；若网关不支持该参数会自动去参重试';
+    const txt = document.createElement('span');
+    txt.textContent = '关闭思考过程（推理模型直接输出结果，AI 分段/翻译更快更省 token）';
+    lab.append(cb, txt);
+    box.appendChild(lab);
+  }
+
+  const dl = document.createElement('datalist');
+  dl.id = 'cfgModelList';
+  box.appendChild(dl);
+  const fetchModelsBtn = $('#btnFetchModels');
+  if (fetchModelsBtn) {
+    const canList = supportsModelList(meta);
+    fetchModelsBtn.hidden = !canList;
+    fetchModelsBtn.disabled = !canList;
+    fetchModelsBtn.title = canList
+      ? `使用当前填写的接口地址与 Key 拉取 ${meta.label} 可用模型列表（只读接口，不消耗生成额度）`
+      : '当前服务商不支持拉取模型列表';
+  }
+  fillModelDatalist(key, state.modelLists?.[key] || []);
 
   // 需要 Key 的服务才显示主密码框：Key 会用主密码加密后写进 config.json
   const passField = $('#cfgPassField');
@@ -4092,24 +4759,33 @@ function renderCfgFields() {
     const passInput = $('#cfgPass');
     if (passInput) {
       passInput.value = '';
-      passInput.placeholder = saved.hasKey
-        ? '已保存 Key：留空表示不修改；要换 Key 时填新 Key + 主密码'
-        : '至少 6 位；只用于本机加密，不会落盘';
+      passInput.placeholder = saved.locked
+        ? 'Key 已保存未解锁：输入主密码后点下方「解锁已保存 Key」或「保存」'
+        : saved.hasKey
+          ? '已解锁：留空表示不修改；要换 Key 时填新 Key + 主密码'
+          : '至少 6 位；只用于本机加密，不会落盘';
     }
   }
 
   const note = $('#cfgNote');
+  note.classList.remove('warn');
   const parts = [];
   if (meta.hint) parts.push(meta.hint);
   if (meta.needsKey && saved.legacy) {
     parts.push('检测到旧版明文 Key：填一次主密码保存，就会加密迁移到 config.json。');
+  } else if (meta.needsKey && saved.locked) {
+    parts.push('Key 已加密保存，服务重启后需解锁：只填主密码即可解锁（点「解锁已保存 Key」或「保存」均可），不用重填 Key。');
   } else if (meta.needsKey && saved.hasKey) {
-    parts.push('这个服务商的 Key 已加密保存在 config.json；浏览器不保留明文。');
+    parts.push('这个服务商的 Key 已解锁可用；留空 Key 保存不会覆盖密文。');
   } else if (meta.needsKey) {
     parts.push('Key 会用主密码加密后保存到本机 config.json，不写浏览器。');
   }
   if (!meta.hint) parts.push(meta.needsKey ? '' : '无需 Key，选中即用。');
+  if (state.savedProvider && key !== state.savedProvider) {
+    parts.push('【未保存】当前切换的引擎直接点翻译会临时使用它；点底部「保存」后才会持久化，重启后依然生效。');
+  }
   note.textContent = parts.filter(Boolean).join(' ');
+  renderKeyStatusBar();
 }
 
 /** 切换服务：保留各家已填内容，新服务填入自己的默认地址/模型 */
@@ -4126,18 +4802,22 @@ function onProviderChange() {
     provider: key,
     baseUrl: saved.baseUrl !== undefined ? saved.baseUrl : meta?.defaults.baseUrl || '',
     model: saved.model !== undefined ? saved.model : meta?.defaults.model || '',
-    apiKey: saved.apiKey || '',
+    apiKey: '',
     appId: saved.appId || '',
+    disableThinking: saved.disableThinking !== undefined ? Boolean(saved.disableThinking) : true,
+    hasKey: Boolean(saved.hasKey),
   };
   state.lastProvider = key;
   renderCfgFields();
+  refreshEngineHint();
 }
 
 function cfgFromForm(providerOverride) {
   const provider = providerOverride || $('#cfgProvider').value;
-  const cfg = { provider, baseUrl: '', model: '', apiKey: '', appId: '' };
+  const cfg = { provider, baseUrl: '', model: '', apiKey: '', appId: '', disableThinking: false };
   for (const input of $$('#cfgFields input')) {
-    cfg[input.dataset.key] = input.value.trim();
+    if (!input.dataset.key) continue;
+    cfg[input.dataset.key] = input.type === 'checkbox' ? input.checked : input.value.trim();
   }
   // 未填的地址/模型回落到默认值，避免空串覆盖
   const meta = catByKey.get(provider);
@@ -4178,7 +4858,9 @@ function bind() {
     if (f) openFile(f);
   };
 
-  $('#btnTranslateAll').onclick = translateAll;
+  $('#btnTranslateAll').onclick = () => { if (state.activeBatches.size) stopAllTranslations(); else translateAll(); };
+  const engineBadge = $('#engineBadge');
+  if (engineBadge) engineBadge.onclick = () => openSettings();
   $('#btnExport').onclick = exportMarkdown;
   $('#btnExportProject').onclick = exportProject;
   $('#btnImportProject').onclick = () => $('#projectInput').click();
@@ -4279,6 +4961,8 @@ function bind() {
     $('#btnEdit').classList.toggle('primary', state.editing);
     $('#btnUndo').hidden = !state.editing;
     $('#modeSwitch').hidden = !state.editing;
+    const editSegBar = $('#editSegBar');
+    if (editSegBar) editSegBar.hidden = !state.editing;
     syncModeSwitch();
     buildCards();
     renderSelBar();
@@ -4305,6 +4989,8 @@ function bind() {
   $('#btnDelSel').onclick = () => deleteSelected();
   $('#btnClearSel').onclick = () => clearSelection();
   $('#btnUndo').onclick = () => undoEdit();
+  if ($('#btnClearAllSeg')) $('#btnClearAllSeg').onclick = () => clearAllSegments();
+  if ($('#btnRuleSegAll')) $('#btnRuleSegAll').onclick = () => reruleSegmentAll();
 
   // 手动指定本页分段顺序
   $('#btnOrderUndo').onclick = () => {
@@ -4348,26 +5034,146 @@ function bind() {
     const note = $('#cfgNote');
     note.classList.remove('warn');
     await applyRememberPref($('#cfgRemember').checked);
+    applyKeepFormulasPref($('#cfgKeepFormulas')?.checked);
     closeSettings({ restore: false });
-    toast('设置已保存（Key 已加密存储）', 'ok');
+    refreshEngineHint();
+    const savedLabel = catByKey.get(cfg.provider)?.label || cfg.provider;
+    toast(`已保存并启用「${savedLabel}」${cfg.provider === 'free' ? '' : '（Key 已加密存储）'}`, 'ok');
   };
+  if ($('#btnUnlockSavedKey')) {
+    $('#btnUnlockSavedKey').onclick = async () => {
+      const btn = $('#btnUnlockSavedKey');
+      btn.disabled = true;
+      try {
+        await unlockSavedKeyFromPassphrase($('#cfgPass')?.value || '');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+  let testingConnection = false;
   $('#btnTest').onclick = async () => {
+    if (testingConnection) return;
+    const btn = $('#btnTest');
     const out = $('#testResult');
-    out.className = 'test-result';
-    out.textContent = '测试中…';
-    try {
-      const resp = await fetch('/api/translate/test', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ config: cfgFromForm() }),
+    const cfg = cfgFromForm();
+    const meta = catByKey.get(cfg.provider);
+    const runProbe = () =>
+      postTranslateJson('/api/translate/test', { config: cfg }, {
+        timeoutMs: 90000,
+        timeoutMsg: '测试请求超时（90s）：模型响应太慢或网络不通，请检查网络/代理或接口地址',
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.message || '失败');
+
+    testingConnection = true;
+    btn.disabled = true;
+    btn.textContent = '测试中…';
+    out.className = 'test-result';
+    out.textContent = '正在连接模型服务测试一条示例句子…';
+    try {
+      let data;
+      try {
+        data = await runProbe();
+      } catch (e) {
+        // 输入框没填新 Key 且服务端 Key 处于锁定态：先弹主密码解锁，解锁成功后自动重测一次
+        if ((e.status === 423 || e.code === 'translate_key_locked') && !cfg.apiKey && meta?.needsKey) {
+          out.textContent = '检测到已保存的 Key 尚未解锁，请输入主密码…';
+          const unlocked = await unlockForProviderInForm(cfg.provider);
+          if (unlocked !== 'ok') {
+            throw new Error(
+              unlocked === 'missing'
+                ? '当前服务商还没有可用的 API Key，请填写 Key 后重新测试，或先解锁已保存的 Key'
+                : '已取消解锁，本次测试未执行',
+            );
+          }
+          data = await runProbe();
+        } else {
+          throw e;
+        }
+      }
+
       out.className = 'test-result ok';
-      out.textContent = `连接正常 · ${data.ms}ms · ${data.sample}`;
+      const sample = String(data.sample || '').trim();
+      const shortSample = sample.length > 72 ? sample.slice(0, 72) + '…' : sample;
+      const usingNewKey = Boolean(cfg.apiKey);
+      const saved = state.cfgStore[cfg.provider] || {};
+      const unsavedForm =
+        cfg.provider !== state.savedProvider ||
+        (cfg.baseUrl || '') !== (saved.baseUrl || meta?.defaults.baseUrl || '') ||
+        (cfg.model || '') !== (saved.model || meta?.defaults.model || '');
+      const notes = [usingNewKey ? '本次测的是输入框新填的 Key' : '本次测的是服务端已保存/环境变量 Key'];
+      if (usingNewKey || unsavedForm) notes.push('表单尚未保存，点「保存」后正式生效');
+      out.textContent = `✓ 连接正常 · ${data.ms}ms${shortSample ? ` · 示例：${shortSample}` : ''}（${notes.join('；')}）`;
     } catch (e) {
       out.className = 'test-result err';
-      out.textContent = e.message;
+      out.textContent = e.message || '测试连接失败，请检查接口地址、Key 与网络';
+    } finally {
+      testingConnection = false;
+      btn.disabled = false;
+      btn.textContent = '测试连接';
+    }
+  };
+
+  let fetchingModels = false;
+  $('#btnFetchModels').onclick = async () => {
+    if (fetchingModels) return;
+    const btn = $('#btnFetchModels');
+    const out = $('#testResult');
+    const cfg = cfgFromForm();
+    const meta = catByKey.get(cfg.provider);
+    if (!supportsModelList(meta)) {
+      out.className = 'test-result err';
+      out.textContent = '当前服务商不支持自动获取模型列表，请手动填写模型/目标语言';
+      return;
+    }
+    const runFetch = () =>
+      postTranslateJson('/api/translate/models', { config: cfg }, {
+        timeoutMs: 45000,
+        timeoutMsg: '获取模型列表超时（45s）：请检查接口地址或网络/代理连接',
+      });
+
+    fetchingModels = true;
+    btn.disabled = true;
+    btn.textContent = '获取中…';
+    out.className = 'test-result';
+    out.textContent = `正在从 ${meta.label} 拉取该 Key 可用的模型列表…`;
+    try {
+      let data;
+      try {
+        data = await runFetch();
+      } catch (e) {
+        if ((e.status === 423 || e.code === 'translate_key_locked') && !cfg.apiKey && meta.needsKey) {
+          out.textContent = '已保存的 Key 尚未解锁，请输入主密码…';
+          const unlocked = await unlockForProviderInForm(cfg.provider);
+          if (unlocked !== 'ok') {
+            throw new Error(
+              unlocked === 'missing'
+                ? '当前服务商没有可用的 API Key，请填写 Key 或先解锁已保存的 Key'
+                : '已取消解锁，未获取模型列表',
+            );
+          }
+          data = await runFetch();
+        } else {
+          throw e;
+        }
+      }
+      const models = Array.isArray(data.models) ? data.models.filter(Boolean) : [];
+      state.modelLists[cfg.provider] = models;
+      fillModelDatalist(cfg.provider, models);
+      out.className = 'test-result ok';
+      if (models.length) {
+        out.textContent = `✓ 已获取 ${models.length} 个可用模型：点「模型」输入框右侧下拉箭头选择，也可直接手动输入模型名`;
+      } else {
+        out.textContent = '接口连接成功，但该 Key 名下未返回可用模型（可直接手动输入模型名）';
+      }
+    } catch (e) {
+      out.className = 'test-result err';
+      out.textContent = e.message || '获取模型列表失败，请检查接口地址、Key 与网络';
+    } finally {
+      fetchingModels = false;
+      btn.disabled = false;
+      btn.textContent = '获取模型列表';
+      const curMeta = catByKey.get($('#cfgProvider')?.value);
+      btn.hidden = !supportsModelList(curMeta);
     }
   };
 
@@ -4541,9 +5347,9 @@ async function boot() {
     catByKey.clear();
     for (const p of CATALOG) catByKey.set(p.key, p);
 
-    applyServerTranslate(j);
+    applyServerTranslate(j, { adoptProvider: true });
     if (state.translateLocked) {
-      toast('翻译 Key 已加密：打开「设置」输入主密码解锁后即可翻译', '');
+      toast('翻译 Key 已加密保存：点「翻译全文」或「重译」时输入主密码解锁即可，解锁后自动继续', '');
     }
   } catch {} finally {
     if (!CATALOG.length) {

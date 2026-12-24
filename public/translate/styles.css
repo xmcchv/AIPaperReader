@@ -135,6 +135,17 @@ body.cards-collapsed #view-translate .split .divider, body.cards-collapsed #view
   color: var(--ink-3);
   z-index: 5; }
 #view-translate .pane-pdf .pane-head { background: color-mix(in srgb, var(--pdf-bg) 90%, transparent); border-bottom-color: color-mix(in srgb, var(--ink) 10%, transparent); }
+#view-translate .edit-seg-bar { display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-2); }
+#view-translate .edit-seg-bar[hidden] { display: none; }
+#view-translate .edit-seg-bar .hint { color: var(--ink-3); }
 #view-translate .group { display: flex; align-items: center; gap: 4px; }
 #view-translate .page-label, #view-translate .zoom-label { min-width: 52px;
   text-align: center;
@@ -580,6 +591,7 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   box-shadow: 0 0 0 3px var(--accent-soft); }
 #view-translate .note { font-size: 11.5px; color: var(--ink-3); line-height: 1.65; margin: 4px 0 12px; }
 #view-translate .modal-body > .switch { display: flex; margin: 2px 0 16px; font-size: 13px; color: var(--ink-2); }
+#view-translate #cfgFields .cfg-thinking-switch { display: flex; margin: 2px 0 12px; color: var(--ink-2); line-height: 1.5; }
 #view-translate .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 #view-translate .row .spacer { flex: 1; }
 #view-translate .test-result { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
@@ -614,3 +626,34 @@ body.hide-zh #view-translate .card .zh, body.hide-zh #view-translate .zh-box { d
   #view-translate .divider { display: none; }
   #view-translate .hint { display: none; }
 }
+#view-translate .card[data-kind="formula"] { border-style: dashed;
+  background: color-mix(in srgb, var(--panel) 94%, var(--accent-soft, #eff6ff)); }
+#view-translate .card[data-kind="formula"] .en { font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif;
+  font-size: calc(var(--card-font) - 0.5px);
+  line-height: 1.65;
+  color: var(--ink-2);
+  letter-spacing: 0.01em; }
+#view-translate .zh-skip { margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted, #7b8494); }
+#view-translate .blk.kind-formula { border-style: dashed; }
+#view-translate #engineBadge { max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  font-size: 12px;
+  border: 1px solid var(--line); }
+#view-translate #engineBadge.warn { color: #b45309;
+  border-color: color-mix(in srgb, #d97706 55%, transparent);
+  background: color-mix(in srgb, #f59e0b 12%, transparent); }
+#view-translate [data-theme="dark"] #engineBadge.warn { color: #fbbf24; }
+#view-translate #btnTranslateAll.is-stop { background: color-mix(in srgb, #dc2626 14%, var(--panel));
+  color: #dc2626;
+  border-color: color-mix(in srgb, #dc2626 45%, transparent); }
+#view-translate .cfg-action-row { flex-wrap: wrap; }
+#view-translate #btnTest, #view-translate #btnFetchModels { flex-shrink: 0;
+  white-space: nowrap; }
+#view-translate #btnFetchModels[hidden] { display: none !important; }
+#view-translate .field input[list] { cursor: text; }

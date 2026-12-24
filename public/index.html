@@ -223,6 +223,7 @@
     </div>
   </div>
   <div class="app-topbar-actions">
+    <button class="btn ghost engine-chip" id="engineBadge" type="button" title="当前翻译引擎（点击查看或修改翻译设置）">免费自动</button>
     <button class="btn primary" id="btnOpen">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       打开 PDF
@@ -265,7 +266,7 @@
         <input type="checkbox" id="autoTranslate" checked />
         <span>自动翻译</span>
       </label>
-      <label class="switch" title="用大模型判断段落边界（更准，但每页消耗少量 token）">
+      <label class="switch" title="AI 分段：只切正文、章节标题与图注（含表题）；自动剔除图中文字、流程图、表格、伪代码、页眉页脚与页码（每页消耗少量 token）">
         <input type="checkbox" id="aiSegment" />
         <span>AI 分段</span>
       </label>
@@ -279,6 +280,13 @@
       </div>
       <button class="btn tiny" id="btnUndo" hidden title="撤销上一次分段修改">撤销</button>
       <button class="btn tiny" id="btnEdit" title="手动合并 / 拆分 / 删除段落">编辑分段</button>
+    </div>
+
+    <!-- 编辑分段专属操作条：退出编辑模式自动隐藏 -->
+    <div class="edit-seg-bar" id="editSegBar" hidden>
+      <button class="btn tiny" id="btnRuleSegAll" type="button" title="放弃当前 AI 分段与全部手动修改，用本地规则重新切分整篇论文（不消耗模型 token，可撤销）">重新规则分段</button>
+      <button class="btn tiny danger" id="btnClearAllSeg" type="button" title="清空整篇所有页的分段（变为 0 段，便于从零手动框选；可点「撤销」回退）">全部清除</button>
+      <span class="hint">作用于整篇；操作前会自动保存撤销快照，误点可点上方「撤销」恢复</span>
     </div>
 
     <div class="pdf-scroll" id="pdfScroll">
@@ -402,12 +410,21 @@
         <input id="cfgPass" type="password" placeholder="至少 6 位；只用于本机加密，不会落盘" autocomplete="new-password" />
       </label>
       <p class="note" id="cfgNote"></p>
+      <div class="key-bar" id="cfgKeyBar" hidden>
+        <span class="key-state" id="cfgKeyState"></span>
+        <button type="button" class="btn mini" id="btnUnlockSavedKey">解锁已保存 Key</button>
+      </div>
       <label class="switch" title="刷新页面时自动重开上次打开的 PDF，并恢复分段、顺序与译文">
         <input type="checkbox" id="cfgRemember" checked />
         <span>记住上次文档（PDF 存在本机服务端数据库）</span>
       </label>
-      <div class="row">
-        <button class="btn" id="btnTest">测试连接</button>
+      <label class="switch" title="开启后独立公式作为原文卡片留在右栏但不自动翻译；关闭时自动跳过公式卡片，并把被公式打断的上下文句子自动接回成完整段落">
+        <input type="checkbox" id="cfgKeepFormulas" />
+        <span>保留独立公式卡片（默认关闭：接回断句、跳过公式卡片）</span>
+      </label>
+      <div class="row cfg-action-row">
+        <button class="btn" id="btnTest" type="button">测试连接</button>
+        <button class="btn" id="btnFetchModels" type="button" title="使用当前填写的接口地址与 API Key 拉取可用模型列表（只读接口，不消耗生成额度）">获取模型列表</button>
         <span class="test-result" id="testResult"></span>
       </div>
       <p class="note" id="cfgStoreInfo">正在读取存储信息…</p>
