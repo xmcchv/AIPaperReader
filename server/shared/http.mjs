@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 
 export const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -109,21 +110,83 @@ export function openSse(res) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 把单个文件发出去；失败时 404，不抛异常 */
-export function serveFile(res, filePath, { download = '' } = {}) {
-  fs.readFile(filePath, (err, data) => {
-    if (err) {
+/**
+ * 解析单段 HTTP Range（bytes=start-end / start- / -suffix）。
+ * 返回 null 表示不带 Range（回 200 全量）；返回 { invalid:true } 表示无法满足（回 416）；多段 Range 回退全量。
+ */
+export function parseByteRange(header, size) {
+  if (typeof header !== 'string' || !header.startsWith('bytes=') || header.includes(',') || size <= 0) return null;
+  const m = /^\s*(\d*)-(\d*)\s*$/.exec(header.slice(6));
+  if (!m || (!m[1] && !m[2])) return { invalid: true };
+
+  if (!m[1]) {
+    const suffix = Number(m[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true };
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+
+  const start = Number(m[1]);
+  const rawEnd = m[2] ? Number(m[2]) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(rawEnd) || start >= size || start > rawEnd) {
+    return { invalid: true };
+  }
+  return { start, end: Math.min(rawEnd, size - 1) };
+}
+
+/**
+ * 流式发送单个文件（不再 fs.readFile 把大 PDF 整块读进内存）；支持 Range 206 / ETag 304 / HEAD。
+ * 调用方传 req 时启用 Range 与条件请求；不传 req 保持原有行为。
+ */
+export function serveFile(res, filePath, { download = '', req = null, cacheControl = 'no-cache' } = {}) {
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
       return;
     }
+    const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const lastModified = stat.mtime.toUTCString();
     const headers = {
       'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': data.length,
-      'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes',
+      'ETag': etag,
+      'Last-Modified': lastModified,
+      'Cache-Control': cacheControl,
     };
     if (download) headers['Content-Disposition'] = `attachment; filename="${download}"`;
-    res.writeHead(200, headers);
-    res.end(data);
+
+    const method = req?.method || 'GET';
+    const ifNoneMatch = req?.headers?.['if-none-match'];
+    if (ifNoneMatch && ifNoneMatch.split(',').map((s) => s.trim()).includes(etag)) {
+      res.writeHead(304, { 'ETag': etag, 'Last-Modified': lastModified, 'Cache-Control': cacheControl });
+      res.end();
+      return;
+    }
+
+    const ifRange = req?.headers?.['if-range'];
+    const canUseRange = !ifRange || ifRange === etag || ifRange === lastModified;
+    const range = canUseRange ? parseByteRange(req?.headers?.range, stat.size) : null;
+    if (range?.invalid) {
+      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+
+    if (range) {
+      headers['Content-Range'] = `bytes ${range.start}-${range.end}/${stat.size}`;
+      headers['Content-Length'] = range.end - range.start + 1;
+      res.writeHead(206, headers);
+    } else {
+      headers['Content-Length'] = stat.size;
+      res.writeHead(200, headers);
+    }
+    if (method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = range
+      ? fs.createReadStream(filePath, { start: range.start, end: range.end })
+      : fs.createReadStream(filePath);
+    pipeline(stream, res, () => {});
   });
 }
 

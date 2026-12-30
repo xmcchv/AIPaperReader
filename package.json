@@ -22,6 +22,7 @@
     "test:outline": "node scripts/test-outline.mjs",
     "test:library": "node scripts/test-library.mjs",
     "test:blocks": "node scripts/test-blocks.mjs",
+    "test:pdf-render": "node scripts/test-pdf-render.mjs",
     "desktop": "electron .",
     "desktop:build": "node scripts/desktop-build.mjs --dir",
     "desktop:dist": "node scripts/desktop-build.mjs",

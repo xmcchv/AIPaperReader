@@ -20,6 +20,33 @@ const MATH_RE = /[√∫∑∏≈≤≥≠]/;
 const MIN_SCALE = 0.45;
 
 /**
+ * PDF 原文栏渲染资源上限：只让视口附近页面持有高清画布，其余页面保留轻量占位壳。
+ * 像素与字节双上限防止高 DPR / 高倍缩放 / 页数很多时把 GPU 画布内存打爆（黑屏的根因之一）。
+ */
+export const PDF_RENDER_LIMITS = Object.freeze({
+  MAX_PAGE_PIXELS: 8 * 1024 * 1024, // 单页画布最多约 32MB RGBA 像素
+  MAX_CANVAS_EDGE: 8192, // 常见 GPU 纹理单边安全上限
+  MAX_LIVE_PAGES: 7, // 视口 + 预读范围内最多保留 7 张已渲染画布
+  MAX_LIVE_BYTES: 96 * 1024 * 1024, // 已渲染画布总像素字节预算
+  RENDER_MARGIN_PX: 1000, // 视口上下预渲染距离，滚动提前一页备好
+});
+
+/** 计算安全的渲染像素倍率（DPR 上限 2，同时受单页总像素和 GPU 纹理边长约束） */
+export function computeRenderRatio(
+  width,
+  height,
+  dpr = 1,
+  { maxPixels = PDF_RENDER_LIMITS.MAX_PAGE_PIXELS, maxEdge = PDF_RENDER_LIMITS.MAX_CANVAS_EDGE } = {},
+) {
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const target = Math.min(2, Math.max(0.5, Number(dpr) || 1));
+  const pixelBound = Math.sqrt(Math.max(1, maxPixels) / (w * h));
+  const edgeBound = Math.min(maxEdge / w, maxEdge / h);
+  return Math.max(0.05, Math.min(target, pixelBound, edgeBound));
+}
+
+/**
  * 把术语在段落文本里的命中位置，近似映射到 PDF 上「一行」的横向区间。
  *
  * para 的 rects 是段落整体的包围盒（一个 rect 可能跨多行），直接拿它当高亮框
@@ -135,16 +162,30 @@ export function getPdfjs() {
   return pdfjsPromise;
 }
 
-/** 单独打开一份 PDF（精读页上传时先抽分块用）；调用方负责 destroy() */
-export async function openPdfDocument(bytes) {
-  const pdfjs = await getPdfjs();
-  return pdfjs.getDocument({
-    data: bytes,
+/**
+ * 支持传入 ArrayBuffer / Uint8Array，或 `{ url }` / URL 字符串。
+ * URL 模式让 pdf.js 按 Range 分片拉取，不把整份大 PDF 一次性复制进主线程内存。
+ */
+function pdfDocumentParams(source, extra = {}) {
+  const base = {
     cMapUrl: `${pdfAssetBase}cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${pdfAssetBase}standard_fonts/`,
-    isEvalSupported: false,
-  }).promise;
+    rangeChunkSize: 262144,
+    ...extra,
+  };
+  if (typeof source === 'string') return { ...base, url: source };
+  if (source && typeof source === 'object' && typeof source.url === 'string') {
+    return { ...base, url: source.url, ...(source.rangeChunkSize ? { rangeChunkSize: source.rangeChunkSize } : {}) };
+  }
+  const data = source instanceof Uint8Array ? source : new Uint8Array(source);
+  return { ...base, data };
+}
+
+/** 单独打开一份 PDF（精读页上传时先抽分块用）；调用方负责 destroy() */
+export async function openPdfDocument(source) {
+  const pdfjs = await getPdfjs();
+  return pdfjs.getDocument(pdfDocumentParams(source, { isEvalSupported: false })).promise;
 }
 
 /* --------------------------------- 文本聚合 -------------------------------- */
@@ -868,6 +909,15 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
     scale: 1,
     renderedScale: 0,
     renderToken: 0,
+    loadSeq: 0,
+    clock: 0,
+    pumpRunning: false,
+    renderScheduled: false,
+    scrollRaf: 0,
+    resizeTimer: 0,
+    lifecycleBound: false,
+    hostWasVisible: false,
+    autoFit: true,
     activePara: null,
   };
 
@@ -877,6 +927,22 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
     if (text !== undefined) node.textContent = text;
     return node;
   };
+
+  /** 跳转到指定段落前先确保该页热区壳存在；远距离用即时跳转，避免平滑滚动途中反复卸载/重画 */
+  function prepareParaForJump(para) {
+    const pageIndex = para.rects?.[0]?.page ?? para.page ?? 0;
+    const pageData = state.pages[pageIndex];
+    if (!pageData?.el) return null;
+    ensureHotOverlay(pageData);
+    const node = pageData.el.querySelector(`.pdf-para[data-pid="${para.id}"]`);
+    if (!node) return null;
+    const hr = host.getBoundingClientRect();
+    const pr = pageData.el.getBoundingClientRect();
+    const near = pr.bottom > hr.top - pr.height * 2 && pr.top < hr.bottom + pr.height * 2;
+    pageData.priorityBoost = true;
+    pageData.pinnedUntil = performance.now() + 3000;
+    return { node, behavior: near ? 'smooth' : 'auto' };
+  }
 
   /** 在 PDF 页面上画一个近似覆盖术语的矩形（词级高亮），2 秒后淡出 */
   function flashTermRect(para, pattern) {
@@ -990,62 +1056,526 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
     host.querySelectorAll(`.pdf-para[data-pid="${pid}"]`).forEach((n) => n.classList.toggle('hl', on));
   }
 
-  async function renderAll() {
-    if (!state.doc) return;
-    const token = ++state.renderToken;
-    const pagesEl = host.querySelector('.pdf-pages');
-    if (!pagesEl) return;
-    pagesEl.innerHTML = '';
-    clearCard();
+  const isHostVisible = () =>
+    Boolean(host.isConnected && !host.hidden && !host.closest?.('[hidden]') && host.getClientRects().length);
 
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  function newAbortError() {
+    const err = new Error('PDF 加载已取消');
+    err.name = 'AbortError';
+    return err;
+  }
 
+  function layoutHotOverlay(pageData) {
+    if (!pageData.boxNodes) return;
+    for (const { node, rect } of pageData.boxNodes) {
+      node.style.left = `${rect.x0 * state.scale}px`;
+      node.style.top = `${rect.y0 * state.scale}px`;
+      node.style.width = `${Math.max(8, (rect.x1 - rect.x0) * state.scale)}px`;
+      node.style.height = `${Math.max(8, (rect.y1 - rect.y0) * state.scale)}px`;
+    }
+  }
+
+  function ensureHotOverlay(pageData) {
+    if (pageData.hotBuilt || !pageData.el) return;
+    const hot = pageData.hotEl;
+    const frag = document.createDocumentFragment();
+    pageData.boxNodes = [];
+    for (const { para, rect } of pageData.boxes) {
+      const box = el(
+        'div',
+        `pdf-para${para.heading ? ' is-heading' : ''}${para.caption ? ' is-caption' : ''}${
+          para.kind && !['body', 'heading', 'caption'].includes(para.kind) ? ` is-${para.kind}` : ''
+        }`,
+      );
+      box.dataset.pid = para.id;
+      if (para.heading) box.appendChild(el('span', 'pdf-heading-tag', para.text));
+      frag.appendChild(box);
+      pageData.boxNodes.push({ node: box, rect });
+    }
+    hot.replaceChildren(frag);
+    pageData.hotBuilt = true;
+    layoutHotOverlay(pageData);
+  }
+
+  function layoutPage(pageData) {
+    if (!pageData.el) return;
+    const w = Math.max(1, Math.floor(pageData.width * state.scale));
+    const h = Math.max(1, Math.floor(pageData.height * state.scale));
+    pageData.el.style.width = `${w}px`;
+    pageData.el.style.height = `${h}px`;
+    if (pageData.canvas) {
+      pageData.canvas.style.width = `${w}px`;
+      pageData.canvas.style.height = `${h}px`;
+    }
+    layoutHotOverlay(pageData);
+  }
+
+  function buildPageShells() {
+    let pagesEl = host.querySelector('.pdf-pages');
+    if (!pagesEl) {
+      pagesEl = el('div', 'pdf-pages');
+      host.appendChild(pagesEl);
+    }
     for (const pageData of state.pages) {
-      if (token !== state.renderToken) return;
-      const viewport = pageData.proxy.getViewport({ scale: state.scale });
+      if (pageData.el && pageData.el.isConnected) continue;
       const pageEl = el('div', 'pdf-page');
       pageEl.dataset.page = String(pageData.index);
-      pageEl.style.width = `${Math.floor(viewport.width)}px`;
-      pageEl.style.height = `${Math.floor(viewport.height)}px`;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(viewport.width * ratio);
-      canvas.height = Math.floor(viewport.height * ratio);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.height = `${Math.floor(viewport.height)}px`;
-      pageEl.appendChild(canvas);
-
+      pageEl.dataset.rendered = 'false';
+      const placeholder = el('div', 'pdf-page-placeholder');
+      placeholder.hidden = true;
+      const statusText = el('span', 'pdf-page-placeholder-text');
+      const retry = el('button', 'btn tiny pdf-page-retry', '重试');
+      retry.type = 'button';
+      placeholder.append(statusText, retry);
       const hot = el('div', 'pdf-hot');
-      for (const { para, rect } of pageData.boxes) {
-        const box = el(
-          'div',
-          `pdf-para${para.heading ? ' is-heading' : ''}${para.caption ? ' is-caption' : ''}${
-            para.kind && !['body', 'heading', 'caption'].includes(para.kind) ? ` is-${para.kind}` : ''
-          }`,
-        );
-        box.dataset.pid = para.id;
-        box.style.left = `${rect.x0 * state.scale}px`;
-        box.style.top = `${rect.y0 * state.scale}px`;
-        box.style.width = `${Math.max(8, (rect.x1 - rect.x0) * state.scale)}px`;
-        box.style.height = `${Math.max(8, (rect.y1 - rect.y0) * state.scale)}px`;
-        if (para.heading) box.appendChild(el('span', 'pdf-heading-tag', para.text));
-        hot.appendChild(box);
-      }
-      pageEl.appendChild(hot);
-      pageEl.appendChild(el('div', 'pdf-page-no', String(pageData.index + 1)));
-
+      pageEl.append(placeholder, hot, el('div', 'pdf-page-no', String(pageData.index + 1)));
       pagesEl.appendChild(pageEl);
 
-      const ctx = canvas.getContext('2d', { alpha: false });
+      Object.assign(pageData, {
+        el: pageEl,
+        placeholder,
+        hotEl: hot,
+        hotBuilt: false,
+        boxNodes: null,
+        canvas: null,
+        rendered: false,
+        rendering: false,
+        renderTask: null,
+        renderToken: 0,
+        renderScale: 0,
+        inRange: false,
+        inViewport: false,
+        viewportDistance: Number.POSITIVE_INFINITY,
+        priorityBoost: false,
+        pinnedUntil: 0,
+        failed: false,
+        lastUsed: 0,
+      });
+      layoutPage(pageData);
+    }
+  }
+
+  function showPlaceholder(pageData, text, isError = false) {
+    if (!pageData.placeholder) return;
+    pageData.placeholder.hidden = false;
+    pageData.placeholder.classList.toggle('is-error', isError);
+    pageData.placeholder.querySelector('.pdf-page-placeholder-text').textContent = text;
+    pageData.placeholder.querySelector('.pdf-page-retry').hidden = !isError;
+  }
+
+  function hidePlaceholder(pageData) {
+    if (pageData.placeholder) pageData.placeholder.hidden = true;
+  }
+
+  function releaseCanvas(pageData) {
+    const canvas = pageData.canvas;
+    if (!canvas) return;
+    pageData.canvas = null;
+    canvas.remove();
+    const task = pageData.renderTask;
+    const zero = () => {
       try {
-        await pageData.proxy.render({
+        canvas.width = 0;
+        canvas.height = 0;
+      } catch {
+        /* 已释放 */
+      }
+    };
+    // 任务仍在运行时先移出 DOM，等取消完成再清 backing store，避免中途改画布触发绘制异常
+    if (task && pageData.rendering) task.promise.catch(() => {}).finally(zero);
+    else zero();
+  }
+
+  function unloadPage(pageData) {
+    pageData.renderToken += 1;
+    if (pageData.renderTask) {
+      try {
+        pageData.renderTask.cancel();
+      } catch {
+        /* 已取消或已完成 */
+      }
+    }
+    pageData.rendered = false;
+    pageData.renderScale = 0;
+    if (pageData.el) pageData.el.dataset.rendered = 'false';
+    releaseCanvas(pageData);
+    // pdf.js 会在活跃 renderTask 结束后才真正释放图片/字体等缓存
+    try {
+      pageData.proxy?.cleanup?.();
+    } catch {
+      /* 页对象可能已随文档销毁 */
+    }
+  }
+
+  function updateViewportMetrics() {
+    const visible = isHostVisible();
+    const hostRect = visible ? host.getBoundingClientRect() : null;
+    const margin = PDF_RENDER_LIMITS.RENDER_MARGIN_PX;
+    for (const pageData of state.pages) {
+      if (!visible || !pageData.el) {
+        pageData.inRange = false;
+        pageData.inViewport = false;
+        pageData.viewportDistance = Number.POSITIVE_INFINITY;
+        continue;
+      }
+      const r = pageData.el.getBoundingClientRect();
+      pageData.inViewport = r.bottom > hostRect.top + 36 && r.top < hostRect.bottom;
+      pageData.inRange = r.bottom > hostRect.top - margin && r.top < hostRect.bottom + margin;
+      pageData.viewportDistance =
+        r.bottom <= hostRect.top ? hostRect.top - r.bottom : r.top >= hostRect.bottom ? r.top - hostRect.bottom : 0;
+    }
+  }
+
+  /** 非视口页面按 LRU / 距离 + 像素预算淘汰；视口内和刚定位的页面不动 */
+  function enforceCacheBudget() {
+    const now = performance.now();
+    const live = state.pages.filter((p) => p.rendered && p.canvas);
+    let bytes = live.reduce((sum, p) => sum + p.canvas.width * p.canvas.height * 4, 0);
+    let count = live.length;
+    const evictable = live
+      .filter((p) => !p.inViewport && !(p.pinnedUntil > now))
+      .sort((a, b) => b.viewportDistance - a.viewportDistance || a.lastUsed - b.lastUsed);
+
+    for (const pageData of evictable) {
+      if (count <= PDF_RENDER_LIMITS.MAX_LIVE_PAGES && bytes <= PDF_RENDER_LIMITS.MAX_LIVE_BYTES) break;
+      bytes -= pageData.canvas.width * pageData.canvas.height * 4;
+      count -= 1;
+      unloadPage(pageData);
+      hidePlaceholder(pageData);
+    }
+  }
+
+  function refreshRangeSync({ schedule = true } = {}) {
+    if (!state.doc || !state.pages.length) return;
+    const wasVisible = isHostVisible();
+    updateViewportMetrics();
+    for (const pageData of state.pages) {
+      if (pageData.inRange) {
+        ensureHotOverlay(pageData);
+        if (pageData.failed) showPlaceholder(pageData, '本页渲染未完成', true);
+        else if (!pageData.rendered && !pageData.rendering) showPlaceholder(pageData, '正在加载本页…');
+      } else {
+        if (pageData.canvas || pageData.rendering) unloadPage(pageData);
+        hidePlaceholder(pageData);
+      }
+    }
+    state.hostWasVisible = wasVisible;
+    if (schedule) {
+      enforceCacheBudget();
+      scheduleRender();
+    }
+  }
+
+  function canStartPageRender(pageData, gen, scale) {
+    return Boolean(
+      state.doc &&
+        gen === state.renderToken &&
+        scale === state.scale &&
+        pageData.inRange &&
+        !pageData.rendered &&
+        !pageData.failed &&
+        isHostVisible(),
+    );
+  }
+
+  function discardCanvas(pageData, canvas) {
+    canvas.remove();
+    try {
+      canvas.width = 0;
+      canvas.height = 0;
+    } catch {
+      /* 忽略 */
+    }
+    if (pageData.canvas === canvas) pageData.canvas = null;
+  }
+
+  async function renderPageWithRetry(pageData, gen) {
+    const scale = state.scale;
+    const baseRatio = computeRenderRatio(
+      pageData.width * scale,
+      pageData.height * scale,
+      window.devicePixelRatio || 1,
+    );
+
+    for (let attemptIdx = 0; attemptIdx < 2; attemptIdx += 1) {
+      if (!canStartPageRender(pageData, gen, scale)) return;
+      pageData.rendering = true;
+      pageData.renderScale = scale;
+      pageData.failed = false;
+      pageData.priorityBoost = false;
+      const attempt = ++pageData.renderToken;
+      showPlaceholder(pageData, attemptIdx ? '正在降低清晰度重试…' : '正在加载本页…');
+
+      // 每次都新建 canvas：pdf.js 会拒绝在同一画布上叠加未完全结束的 render 任务
+      if (pageData.canvas) {
+        const old = pageData.canvas;
+        pageData.canvas = null;
+        old.remove();
+        old.width = 0;
+        old.height = 0;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.style.width = `${Math.max(1, Math.floor(pageData.width * scale))}px`;
+      canvas.style.height = `${Math.max(1, Math.floor(pageData.height * scale))}px`;
+      pageData.el.insertBefore(canvas, pageData.placeholder);
+      pageData.canvas = canvas;
+
+      let task = null;
+      try {
+        const viewport = pageData.proxy.getViewport({ scale });
+        // 上限 2 且受单页像素/纹理边长约束；ratio 低于 1 只在超大页或失败重试时出现
+        const ratio = attemptIdx === 0 ? baseRatio : Math.max(0.75, Math.min(1, baseRatio * 0.7));
+        canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
+        canvas.height = Math.max(1, Math.floor(viewport.height * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D context unavailable');
+        // 不用 alpha:false（未画完时是不透明纯黑）；显式铺白底 + background 双保险
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        canvas.addEventListener('contextlost', (ev) => {
+          ev.preventDefault?.();
+          if (pageData.canvas !== canvas) return;
+          pageData.renderToken += 1;
+          pageData.rendered = false;
+          pageData.failed = false;
+          try {
+            task?.cancel();
+          } catch {
+            /* 忽略 */
+          }
+          discardCanvas(pageData, canvas);
+          showPlaceholder(pageData, '正在恢复画布…');
+          scheduleRender();
+        });
+
+        task = pageData.proxy.render({
           canvasContext: ctx,
           viewport,
           transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
-        }).promise;
-      } catch {
-        /* 单页渲染失败不影响其它页 */
+          background: '#ffffff',
+        });
+        pageData.renderTask = task;
+        await task.promise;
+
+        const stillCurrent =
+          state.doc &&
+          gen === state.renderToken &&
+          attempt === pageData.renderToken &&
+          scale === state.scale &&
+          pageData.canvas === canvas &&
+          canvas.isConnected &&
+          pageData.inRange;
+        if (!stillCurrent) {
+          discardCanvas(pageData, canvas);
+          return;
+        }
+
+        pageData.rendered = true;
+        pageData.renderScale = scale;
+        pageData.lastUsed = ++state.clock;
+        pageData.el.dataset.rendered = 'true';
+        canvas.dataset.rendered = 'true';
+        hidePlaceholder(pageData);
+        ensureHotOverlay(pageData);
+        layoutHotOverlay(pageData);
+        // 页面像素已在画布里，清掉 pdf.js 常驻的解码图片/算子表，降低大图论文内存占用
+        try {
+          pageData.proxy.cleanup?.();
+        } catch {
+          /* 忽略 */
+        }
+        return;
+      } catch (err) {
+        const stale =
+          !state.doc ||
+          gen !== state.renderToken ||
+          attempt !== pageData.renderToken ||
+          scale !== state.scale ||
+          !pageData.inRange;
+        discardCanvas(pageData, canvas);
+        if (err?.name === 'RenderingCancelledException' || stale) return;
+
+        console.warn(`[pdfview] 第 ${pageData.index + 1} 页渲染失败（第 ${attemptIdx + 1} 次）`, err);
+        if (attemptIdx === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          continue;
+        }
+        pageData.failed = true;
+        showPlaceholder(pageData, '本页渲染失败', true);
+        return;
+      } finally {
+        if (pageData.renderTask === task) pageData.renderTask = null;
+        pageData.rendering = false;
       }
+    }
+  }
+
+  function scheduleRender() {
+    if (state.renderScheduled) return;
+    state.renderScheduled = true;
+    queueMicrotask(() => {
+      state.renderScheduled = false;
+      pumpRenders();
+    });
+  }
+
+  async function pumpRenders() {
+    if (state.pumpRunning || !state.doc || !isHostVisible()) return;
+    state.pumpRunning = true;
+    const gen = state.renderToken;
+    try {
+      while (state.doc && gen === state.renderToken && isHostVisible()) {
+        const hostRect = host.getBoundingClientRect();
+        for (const p of state.pages) {
+          if (!p.inRange || !p.el) continue;
+          const r = p.el.getBoundingClientRect();
+          p.inViewport = r.bottom > hostRect.top + 36 && r.top < hostRect.bottom;
+          p.viewportDistance = r.bottom <= hostRect.top ? hostRect.top - r.bottom : r.top >= hostRect.bottom ? r.top - hostRect.bottom : 0;
+        }
+        const candidates = state.pages.filter((p) => p.inRange && !p.rendered && !p.rendering && !p.failed);
+        if (!candidates.length) break;
+        candidates.sort(
+          (a, b) =>
+            Number(b.priorityBoost) - Number(a.priorityBoost) ||
+            a.viewportDistance - b.viewportDistance ||
+            a.index - b.index,
+        );
+        await renderPageWithRetry(candidates[0], gen);
+        enforceCacheBudget();
+        // 给滚动/点击让出一帧，大图连续渲染时界面依然跟手
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    } finally {
+      state.pumpRunning = false;
+      if (state.doc && isHostVisible() && state.pages.some((p) => p.inRange && !p.rendered && !p.rendering && !p.failed)) {
+        scheduleRender();
+      }
+    }
+  }
+
+  function captureScrollAnchor() {
+    const hostRect = host.getBoundingClientRect();
+    for (const pageData of state.pages) {
+      if (!pageData.el) continue;
+      const r = pageData.el.getBoundingClientRect();
+      if (r.bottom > hostRect.top + 40) {
+        const offset = (hostRect.top + 40 - r.top) / Math.max(1, r.height);
+        return { index: pageData.index, offset: Math.min(1, Math.max(0, offset)) };
+      }
+    }
+    return { index: 0, offset: 0 };
+  }
+
+  function restoreScrollAnchor(anchor) {
+    const pageData = state.pages[anchor.index];
+    if (!pageData?.el) return;
+    const hostRect = host.getBoundingClientRect();
+    const r = pageData.el.getBoundingClientRect();
+    const pageTop = r.top - hostRect.top + host.scrollTop;
+    host.scrollTop = Math.max(0, pageTop + anchor.offset * r.height - 40);
+  }
+
+  function applyScale(next, { keepAnchor = true } = {}) {
+    if (!state.doc) return;
+    const target = Math.max(MIN_SCALE, Math.min(MAX_SCALE, next));
+    if (Math.abs(target - state.scale) < 0.001) {
+      state.renderedScale = state.scale;
+      refreshRangeSync();
+      return;
+    }
+    const anchor = keepAnchor ? captureScrollAnchor() : null;
+    state.scale = target;
+    state.renderedScale = target;
+    state.renderToken += 1;
+    for (const pageData of state.pages) {
+      unloadPage(pageData);
+      pageData.failed = false;
+      layoutPage(pageData);
+      hidePlaceholder(pageData);
+    }
+    if (anchor) restoreScrollAnchor(anchor);
+    refreshRangeSync();
+  }
+
+  function teardownDocument() {
+    state.renderToken += 1;
+    if (state.scrollRaf) cancelAnimationFrame(state.scrollRaf);
+    if (state.resizeTimer) clearTimeout(state.resizeTimer);
+    state.scrollRaf = 0;
+    state.resizeTimer = 0;
+    for (const pageData of state.pages) {
+      unloadPage(pageData);
+      pageData.el = null;
+      pageData.placeholder = null;
+      pageData.hotEl = null;
+    }
+    const oldDoc = state.doc;
+    state.doc = null;
+    if (oldDoc) {
+      try {
+        Promise.resolve(oldDoc.destroy()).catch(() => {});
+      } catch {
+        /* 已销毁 */
+      }
+    }
+    clearPages();
+    state.pages = [];
+    state.paras = [];
+    state.paraById = new Map();
+    state.text = '';
+    state.renderedScale = 0;
+  }
+
+  function onViewportActivity() {
+    if (state.scrollRaf || !state.doc) return;
+    state.scrollRaf = requestAnimationFrame(() => {
+      state.scrollRaf = 0;
+      if (state.doc && isHostVisible()) refreshRangeSync();
+    });
+  }
+
+  function onHostVisibilityChange() {
+    const visible = isHostVisible();
+    if (visible === state.hostWasVisible || !state.doc) return;
+    state.hostWasVisible = visible;
+    if (!visible) {
+      // 切到「文本」或翻译/知识图谱视图时彻底释放画布内存，回来只重画当前视口
+      for (const pageData of state.pages) {
+        unloadPage(pageData);
+        hidePlaceholder(pageData);
+      }
+      return;
+    }
+    const target = currentScaleForFit();
+    if (Math.abs(target - state.scale) > 0.001 || Math.abs(state.renderedScale - state.scale) > 0.001) {
+      applyScale(target, { keepAnchor: false });
+    } else {
+      refreshRangeSync();
+    }
+  }
+
+  function bindViewLifecycle() {
+    if (state.lifecycleBound) return;
+    state.lifecycleBound = true;
+    host.addEventListener('scroll', onViewportActivity, { passive: true });
+    window.addEventListener('paperlens:viewchange', onHostVisibilityChange);
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        if (!state.doc || !isHostVisible()) return;
+        onViewportActivity();
+        if (state.resizeTimer) clearTimeout(state.resizeTimer);
+        state.resizeTimer = setTimeout(() => {
+          if (state.doc && isHostVisible() && state.autoFit) {
+            applyScale(currentScaleForFit(), { keepAnchor: true });
+          }
+        }, 100);
+      });
+      ro.observe(host);
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      const mo = new MutationObserver(() => onHostVisibilityChange());
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['hidden'], subtree: true });
     }
   }
 
@@ -1063,6 +1593,18 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
       if (para && !para.contains(ev.relatedTarget)) highlightPara(para, false);
     });
     host.addEventListener('click', (ev) => {
+      const retryBtn = ev.target.closest?.('.pdf-page-retry');
+      if (retryBtn) {
+        const pageEl = retryBtn.closest('.pdf-page');
+        const pageData = state.pages[Number(pageEl?.dataset.page)];
+        if (pageData && pageData.failed) {
+          pageData.failed = false;
+          pageData.renderToken += 1;
+          showPlaceholder(pageData, '正在重新加载本页…');
+          scheduleRender();
+        }
+        return;
+      }
       const para = ev.target.closest?.('.pdf-para');
       if (para) {
         const data = state.paraById.get(para.dataset.pid || '');
@@ -1071,6 +1613,7 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
       }
       if (!ev.target.closest?.('.pdf-card')) clearCard();
     });
+    bindViewLifecycle();
   }
 
   function currentScaleForFit() {
@@ -1081,86 +1624,104 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
   }
 
   return {
-    /** 解析 PDF：聚合段落并缓存，暂不渲染（等视图真正显示时再画，避免隐藏容器宽度为 0） */
-    async load(bytes, { blocks = null } = {}) {
+    /** 解析 PDF：聚合段落并缓存；只建轻量页面壳，真正显示后按视口懒渲染 */
+    async load(source, { blocks = null } = {}) {
+      const loadId = ++state.loadSeq;
+      teardownDocument();
+
       const pdfjs = await getPdfjs();
-      const doc = await pdfjs.getDocument({
-        data: new Uint8Array(bytes),
-        cMapUrl: `${pdfAssetBase}cmaps/`,
-        cMapPacked: true,
-        standardFontDataUrl: `${pdfAssetBase}standard_fonts/`,
-      }).promise;
-      const pages = [];
-      const allParas = [];
-      let columns = 1;
-      // 翻译页已经抽过块就用它：同一份分块，两个视图的框才会重合
-      const sharedBlocks = Array.isArray(blocks) && blocks.length ? blocks : null;
-
-      for (let i = 1; i <= doc.numPages; i += 1) {
-        const proxy = await doc.getPage(i);
-        const viewport = proxy.getViewport({ scale: 1 });
-        pages.push({ index: i - 1, proxy, width: viewport.width, height: viewport.height, boxes: [] });
-        if (sharedBlocks) continue;
-        const content = await proxy.getTextContent();
-        const { paras, twoColumn } = buildPageParagraphs(content.items, viewport.width, viewport.height, i - 1);
-        if (twoColumn) columns = 2;
-        allParas.push(...paras);
+      if (loadId !== state.loadSeq) throw newAbortError();
+      const doc = await pdfjs.getDocument(pdfDocumentParams(source)).promise;
+      if (loadId !== state.loadSeq) {
+        try { await doc.destroy(); } catch { /* 已销毁 */ }
+        throw newAbortError();
       }
 
-      let paras;
-      if (sharedBlocks) {
-        paras = blocksToParas(sharedBlocks, pages);
-        // 粗判分栏：块同时落在左半页与右半页就算双栏
-        const mid = pages.map((p) => p.width * 0.45);
-        const hasLeft = paras.some((p) => p.rects[0].x0 < (mid[p.page] || 0));
-        const hasRight = paras.some((p) => p.rects[0].x0 >= (mid[p.page] || 0));
-        columns = hasLeft && hasRight ? 2 : 1;
-      } else {
-        // 跨栏 / 跨页把同一段接回来，再按页分配热区
-        paras = mergeFlowingParagraphs(allParas);
-        paras.forEach((para, i) => {
-          para.id = `p${i}`;
-        });
-      }
-      for (const para of paras) {
-        for (const rect of para.rects) {
-          const pageData = pages[rect.page];
-          if (pageData) pageData.boxes.push({ para, rect });
+      try {
+        const pages = [];
+        const allParas = [];
+        let columns = 1;
+        // 翻译页已经抽过块就用它：同一份分块，两个视图的框才会重合
+        const sharedBlocks = Array.isArray(blocks) && blocks.length ? blocks : null;
+
+        for (let i = 1; i <= doc.numPages; i += 1) {
+          if (loadId !== state.loadSeq) throw newAbortError();
+          const proxy = await doc.getPage(i);
+          const viewport = proxy.getViewport({ scale: 1 });
+          pages.push({ index: i - 1, proxy, width: viewport.width, height: viewport.height, boxes: [] });
+          if (sharedBlocks) continue;
+          const content = await proxy.getTextContent();
+          const { paras, twoColumn } = buildPageParagraphs(content.items, viewport.width, viewport.height, i - 1);
+          if (twoColumn) columns = 2;
+          allParas.push(...paras);
+          proxy.cleanup?.();
         }
+
+        let paras;
+        if (sharedBlocks) {
+          paras = blocksToParas(sharedBlocks, pages);
+          // 粗判分栏：块同时落在左半页与右半页就算双栏
+          const mid = pages.map((p) => p.width * 0.45);
+          const hasLeft = paras.some((p) => p.rects[0].x0 < (mid[p.page] || 0));
+          const hasRight = paras.some((p) => p.rects[0].x0 >= (mid[p.page] || 0));
+          columns = hasLeft && hasRight ? 2 : 1;
+        } else {
+          // 跨栏 / 跨页把同一段接回来，再按页分配热区
+          paras = mergeFlowingParagraphs(allParas);
+          paras.forEach((para, i) => {
+            para.id = `p${i}`;
+          });
+        }
+        for (const para of paras) {
+          for (const rect of para.rects) {
+            const pageData = pages[rect.page];
+            if (pageData) pageData.boxes.push({ para, rect });
+          }
+        }
+        const textParts = paras
+          .filter((para) => !['margin', 'footnote', 'reference', 'figure', 'front-matter'].includes(para.kind))
+          .map((para) => (para.heading ? `\n${para.text}\n` : para.text));
+
+        if (loadId !== state.loadSeq) throw newAbortError();
+        state.doc = doc;
+        state.pdfjs = pdfjs;
+        state.pages = pages;
+        state.paras = paras;
+        state.paraById = new Map(paras.map((para) => [para.id, para]));
+        state.text = textParts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+        state.renderedScale = 0;
+        state.autoFit = true;
+
+        buildPageShells();
+        host.scrollTop = 0;
+        bindHostEvents();
+        refreshRangeSync({ schedule: false });
+
+        return { text: state.text, numPages: doc.numPages, columns };
+      } catch (err) {
+        // 无论失败还是被更新的 load 顶替，都销毁本次 worker，避免残留后台 PDF 线程
+        try { await doc.destroy(); } catch { /* 已销毁 */ }
+        if (loadId !== state.loadSeq && err?.name !== 'AbortError') throw newAbortError();
+        throw err;
       }
-      const textParts = paras
-        .filter((para) => !['margin', 'footnote', 'reference', 'figure', 'front-matter'].includes(para.kind))
-        .map((para) => (para.heading ? `\n${para.text}\n` : para.text));
-
-      state.doc = doc;
-      state.pdfjs = pdfjs;
-      state.pages = pages;
-      state.paras = paras;
-      state.paraById = new Map(paras.map((para) => [para.id, para]));
-      state.text = textParts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-      state.renderedScale = 0;
-
-      clearPages();
-      host.appendChild(el('div', 'pdf-pages'));
-      bindHostEvents();
-
-      return { text: state.text, numPages: doc.numPages, columns };
     },
 
-    /** 真正显示时调用：按当前容器宽度适配并渲染（切回来时宽度变了也会重新适配） */
+    /** 真正显示时调用：按当前容器宽度适配并调度视口内页面渲染（不重复清空整篇） */
     async mount() {
       if (!state.doc) return;
-      if (!host.querySelector('.pdf-pages')) host.appendChild(el('div', 'pdf-pages'));
-      const target = currentScaleForFit();
-      if (Math.abs(target - state.scale) > 0.001) {
-        state.scale = target;
-        await renderAll();
-        state.renderedScale = state.scale;
+      buildPageShells();
+      bindHostEvents();
+      if (!isHostVisible()) {
+        state.hostWasVisible = false;
         return;
       }
-      if (Math.abs(state.renderedScale - state.scale) > 0.001) {
-        await renderAll();
-        state.renderedScale = state.scale;
+      state.hostWasVisible = true;
+      const target = currentScaleForFit();
+      if (Math.abs(target - state.scale) > 0.001 || Math.abs(state.renderedScale - state.scale) > 0.001) {
+        state.autoFit = true;
+        applyScale(target, { keepAnchor: false });
+      } else {
+        refreshRangeSync();
       }
     },
 
@@ -1174,21 +1735,28 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
 
     async zoom(delta) {
       const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale * (delta > 0 ? 1.15 : 1 / 1.15)));
-      if (Math.abs(next - state.scale) < 0.001) return state.scale;
-      state.scale = next;
-      await renderAll();
-      state.renderedScale = state.scale;
+      state.autoFit = false;
+      applyScale(next, { keepAnchor: true });
       return state.scale;
     },
 
     async fit() {
       if (!state.doc) return state.scale;
-      const next = currentScaleForFit();
-      if (Math.abs(next - state.scale) < 0.001) return state.scale;
-      state.scale = next;
-      await renderAll();
-      state.renderedScale = state.scale;
+      state.autoFit = true;
+      applyScale(currentScaleForFit(), { keepAnchor: true });
       return state.scale;
+    },
+
+    /** 诊断用：查看当前驻留画布数量与像素字节预算 */
+    getRenderStats() {
+      const live = state.pages.filter((p) => p.rendered && p.canvas);
+      return {
+        numPages: state.pages.length,
+        renderedPages: live.map((p) => p.index + 1),
+        liveCanvases: live.length,
+        canvasBytes: live.reduce((sum, p) => sum + p.canvas.width * p.canvas.height * 4, 0),
+        scale: state.scale,
+      };
     },
 
     getScale() {
@@ -1225,13 +1793,14 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
       const pattern = new RegExp(parts.join('[\\s\\-‐‑]*'), 'i');
       for (const para of state.paras) {
         if (!pattern.test(para.text)) continue;
-        const node = host.querySelector(`.pdf-para[data-pid="${para.id}"]`);
-        if (!node) continue;
-        node.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        node.classList.add('flash');
-        setTimeout(() => node.classList.remove('flash'), 1800);
+        const target = prepareParaForJump(para);
+        if (!target) continue;
+        target.node.scrollIntoView({ block: 'center', behavior: target.behavior });
+        refreshRangeSync();
+        target.node.classList.add('flash');
+        setTimeout(() => target.node.classList.remove('flash'), 1800);
         flashTermRect(para, pattern);
-        showCard(para, node);
+        showCard(para, target.node);
         return true;
       }
       return false;
@@ -1251,24 +1820,20 @@ export function createPdfView(host, { onAsk, onNotice } = {}) {
         if (score > bestScore) { best = para; bestScore = score; }
       }
       if (!best || bestScore < 8) return null;
-      const node = host.querySelector(`.pdf-para[data-pid="${best.id}"]`);
-      if (!node) return null;
-      node.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      node.classList.add('flash');
-      setTimeout(() => node.classList.remove('flash'), 1800);
+      const target = prepareParaForJump(best);
+      if (!target) return null;
+      target.node.scrollIntoView({ block: 'start', behavior: target.behavior });
+      refreshRangeSync();
+      target.node.classList.add('flash');
+      setTimeout(() => target.node.classList.remove('flash'), 1800);
       const page = best.rects?.[0]?.page ?? best.page ?? 0;
       return { page, id: best.id };
     },
 
     destroy() {
-      state.renderToken += 1;
-      state.doc = null;
-      state.pages = [];
-      state.paras = [];
-      state.paraById = new Map();
-      state.text = '';
-      state.renderedScale = 0;
-      clearPages();
+      state.loadSeq += 1;
+      teardownDocument();
+      state.autoFit = true;
     },
   };
 }

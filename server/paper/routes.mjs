@@ -173,13 +173,13 @@ export async function handlePaperApi(req, res, url) {
     return true;
   }
 
-  if (method === 'GET' && pathname === '/api/paper/pdf') {
+  if ((method === 'GET' || method === 'HEAD') && pathname === '/api/paper/pdf') {
     const file = getPdfPath(url.searchParams.get('id') || '');
     if (!file) {
       sendJson(res, 404, { ok: false, error: '这篇论文没有保存 PDF' });
       return true;
     }
-    serveFile(res, file);
+    serveFile(res, file, { req });
     return true;
   }
 

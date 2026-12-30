@@ -513,11 +513,15 @@ function blobToBase64(blob) {
 
 async function restorePdfFromServer(id, seq = paperSwitchSeq) {
   try {
-    const res = await fetch(`/api/paper/pdf?id=${encodeURIComponent(id)}`);
-    if (!res.ok) return false;
-    if (!isCurrentPaper(seq, id)) return false; // 期间切走了：丢弃这份 PDF
-    const bytes = await res.arrayBuffer();
+    const pdfUrl = `/api/paper/pdf?id=${encodeURIComponent(id)}`;
+    let result;
     if (!state.blocks?.length) {
+      // 只有缺分块需要全文抽取时才下载整份字节；抽完立即让 PDF.js 接管 URL 视图
+      const res = await fetch(pdfUrl);
+      if (!res.ok) return false;
+      if (!isCurrentPaper(seq, id)) return false; // 期间切走了：丢弃这份 PDF
+      const bytes = await res.arrayBuffer();
+      if (!isCurrentPaper(seq, id)) return false;
       showPaperLoading('正在解析 PDF 段落…');
       const shared = await buildSharedBlocks(bytes, { quiet: true });
       if (!isCurrentPaper(seq, id)) return false;
@@ -526,8 +530,11 @@ async function restorePdfFromServer(id, seq = paperSwitchSeq) {
         await saveBlocksToServer(id, shared);
         if (!isCurrentPaper(seq, id)) return false;
       }
+      result = await pdfView.load(bytes, { blocks: state.blocks });
+    } else {
+      // 已有分块：直接用支持 Range 的 URL 流式按需加载，不预下载整份 PDF
+      result = await pdfView.load({ url: pdfUrl }, { blocks: state.blocks });
     }
-    const result = await pdfView.load(bytes, { blocks: state.blocks });
     if (!isCurrentPaper(seq, id)) return false;
     state.hasPdf = true;
     state.pdfPages = result.numPages;
@@ -543,7 +550,7 @@ async function restorePdfFromServer(id, seq = paperSwitchSeq) {
     switchPaperView('pdf');
     return true;
   } catch (err) {
-    if (isCurrentPaper(seq, id)) toast(`PDF 恢复失败：${err.message}`);
+    if (err?.name !== 'AbortError' && isCurrentPaper(seq, id)) toast(`PDF 恢复失败：${err.message}`);
     return false;
   }
 }
@@ -738,7 +745,8 @@ async function deleteLibraryPaper(id) {
  */
 async function buildSharedBlocks(bytes, { quiet = false } = {}) {
   try {
-    const doc = await openPdfDocument(bytes.slice(0));
+    const source = bytes?.url || typeof bytes === 'string' ? bytes : bytes.slice(0);
+    const doc = await openPdfDocument(source);
     const total = doc.numPages;
     const blocks = await extractDocumentBlocks(doc, {
       onProgress: (done, all) => {
@@ -1547,22 +1555,74 @@ function highlightConceptForNode(node) {
 
 /* ---------------------------------- 追问 ---------------------------------- */
 
+/** 回答 DOM → 原始 Markdown 文本，供复制和源码/渲染视图切换使用 */
+const askRawText = new WeakMap();
+
 /** 追问回答渲染成 Markdown；流式期间未闭合的语法由 renderBlocks/inlineMd 原样保留 */
 function paintAskAnswer(el, text) {
-  el.innerHTML = markAskCitations(renderBlocks(String(text || '').split('\n')));
+  const raw = String(text || '');
+  askRawText.set(el, raw);
+  if (el.classList.contains('is-raw')) el.textContent = raw;
+  else el.innerHTML = markAskCitations(renderBlocks(raw.split('\n')));
 }
 
-/** 回答下方的用量行：done 帧到达时插入，位置在正文容器之后 */
+/** 回答底部的操作行：左侧用量、右侧复制 Markdown 与源码/渲染切换 */
+function ensureAskActions(item) {
+  let bar = item.querySelector('.ask-actions');
+  if (bar) return bar;
+  bar = document.createElement('div');
+  bar.className = 'ask-actions';
+  const tools = document.createElement('div');
+  tools.className = 'ask-tools';
+  tools.innerHTML =
+    '<button class="ask-tool" type="button" data-ask-action="copy" title="复制 Markdown 原文">复制 Markdown</button>' +
+    '<button class="ask-tool" type="button" data-ask-action="view" title="查看 Markdown 原文" aria-pressed="false">Markdown</button>';
+  bar.appendChild(tools);
+  item.appendChild(bar);
+  return bar;
+}
+
+/** done 帧到达时把用量补到操作行左侧 */
 function paintAskUsage(target, usage) {
   const info = usageText(usage);
   if (!info) return;
   const item = target.closest('.ask-item');
-  if (!item || item.querySelector('.ask-usage')) return;
-  const line = document.createElement('div');
+  if (!item) return;
+  const bar = ensureAskActions(item);
+  if (bar.querySelector('.ask-usage')) return;
+  const line = document.createElement('span');
   line.className = 'ask-usage';
   line.textContent = info.short;
   line.title = info.title;
-  item.appendChild(line);
+  bar.prepend(line);
+}
+
+/** 复制回答的原始 Markdown（含公式、列表等未渲染语法） */
+async function copyAskMarkdown(raw, btn) {
+  if (!raw.trim()) return toast('暂无可复制内容');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(raw);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = raw;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    toast('已复制 Markdown');
+    btn.classList.add('copied');
+    btn.textContent = '已复制';
+    setTimeout(() => {
+      btn.classList.remove('copied');
+      btn.textContent = '复制 Markdown';
+    }, 1600);
+  } catch {
+    toast('复制失败，请手动选择文本');
+  }
 }
 
 /** 追问对话同时存进 state.askThread，导出报告时要用（DOM 只是渲染结果） */
@@ -1588,16 +1648,13 @@ function pushAsk(role, text, quote = '', usage = null, turn = '') {
   }
   const content = document.createElement('div');
   if (role === 'user') content.textContent = text;
-  else paintAskAnswer(content, text);
-  div.appendChild(content);
-  const info = usageText(usage);
-  if (info) {
-    const line = document.createElement('div');
-    line.className = 'ask-usage';
-    line.textContent = info.short;
-    line.title = info.title;
-    div.appendChild(line);
+  else {
+    content.className = 'ask-content';
+    paintAskAnswer(content, text);
   }
+  div.appendChild(content);
+  if (role !== 'user') ensureAskActions(div);
+  paintAskUsage(content, usage);
   thread.appendChild(div);
   thread.scrollTop = thread.scrollHeight;
   const entry = { role, text: String(text || ''), quote: String(quote || '') };
@@ -1723,7 +1780,7 @@ async function ask(question, selection = '') {
   }
   if (answerEntry.deleted) return;
   // 流式结束后再渲染公式：写到一半的 $...$ 不会被 KaTeX 拆坏
-  if (!answerEntry.error) await renderMathIn(target);
+  if (!answerEntry.error && !target.classList.contains('is-raw')) await renderMathIn(target);
   // 完整回答已经写回 answerEntry，补一次保存
   schedulePaperSave(200);
 }
@@ -2285,6 +2342,7 @@ async function loadPdfFile(file) {
     toast(`已解析 ${result.numPages} 页并放入书架 · ${result.text.length.toLocaleString()} 字符，点任意段落可问 AI`, 3600);
   } catch (err) {
     status.textContent = '';
+    if (err?.name === 'AbortError') return;
     openError(`PDF 打开失败：${err.message}`);
   }
 }
@@ -2613,6 +2671,25 @@ function bindEvents() {
 
   // 每轮问题左侧的徽标：点开菜单 → 只删除这一轮问答
   $('#ask-thread').addEventListener('click', (ev) => {
+    const tool = ev.target.closest('.ask-tool');
+    if (tool) {
+      const item = tool.closest('.ask-item.a');
+      const content = item?.querySelector('.ask-content');
+      if (!content) return;
+      const raw = askRawText.get(content) ?? '';
+      if (tool.dataset.askAction === 'copy') {
+        copyAskMarkdown(raw, tool);
+      } else if (tool.dataset.askAction === 'view') {
+        const isRaw = content.classList.toggle('is-raw');
+        tool.textContent = isRaw ? '渲染视图' : 'Markdown';
+        tool.title = isRaw ? '切回渲染视图' : '查看 Markdown 原文';
+        tool.setAttribute('aria-pressed', String(isRaw));
+        paintAskAnswer(content, raw);
+        if (!isRaw) renderMathIn(content);
+      }
+      closeAskTurnMenus();
+      return;
+    }
     const menu = ev.target.closest('.ask-turn-menu');
     if (menu) {
       const badge = menu.closest('.ask-turn-badge');

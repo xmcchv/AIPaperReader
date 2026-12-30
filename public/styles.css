@@ -1400,7 +1400,28 @@ body.pane-resizing .pane {
 .pdf-page canvas {
   display: block;
   border-radius: 3px;
+  background: #fff;
 }
+
+/* 懒加载 / 渲染失败占位：始终是白底，避免 alpha:false 画布失败后呈现整页纯黑 */
+.pdf-page-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  background: #fff;
+  pointer-events: none;
+}
+
+.pdf-page-placeholder[hidden] { display: none; }
+.pdf-page-placeholder.is-error { pointer-events: auto; }
+.pdf-page-placeholder .btn { pointer-events: auto; }
 
 .pdf-hot {
   position: absolute;
