@@ -2526,9 +2526,9 @@ function exportDiagram() {
 
 /* ------------------------------ PDF 解析模式设置 ------------------------------ */
 const PDF_LAYOUT_OPTIONS = [
-  { id: 'off', name: '0 模型 · 纯规则', desc: '只用 pdf.js 文本层与坐标规则还原表格、章节与公式；零模型下载，速度最快，适合绝大多数数字版论文。' },
-  { id: 'auto', name: '按需模型（默认）', desc: '数字版论文走 0 模型；仅扫描页或复杂版式才调用本地轻量 ONNX 模型（版面 / 表格 / OCR）。' },
-  { id: 'on', name: '直接使用模型', desc: '每一页都跑版面检测、表格结构与 OCR；版式最完整但耗时更长，首次需下载约 30MB 本地模型到数据目录。' },
+  { id: 'off', name: '0 模型 · 纯规则', desc: '只用 pdf.js 文本层与坐标规则还原表格、章节与公式；不加载任何模型，速度最快，适合绝大多数数字版论文。' },
+  { id: 'auto', name: '按需模型（默认）', desc: '数字版论文走 0 模型；仅扫描页或复杂版式才调用内置轻量 ONNX 模型（版面 / 表格 / OCR）。' },
+  { id: 'on', name: '直接使用模型', desc: '每一页都跑版面检测、表格结构与 OCR；版式最完整但耗时更长，模型已内置随应用打包，无需联网下载。' },
 ];
 
 async function fillPdfSettings() {
@@ -2567,18 +2567,20 @@ async function fillPdfSettings() {
         const btn = panel.querySelector('#btn-download-vision-models');
         const note = panel.querySelector('#pdf-model-status');
         btn.disabled = true;
-        if (note) note.textContent = '正在下载本地轻量模型（约 30MB，仅首次）…';
+        if (note) note.textContent = '正在检查内置模型文件…';
         try {
-          const res = await postJson('/api/vision/download', { all: true });
-          if (res.ok === false) throw new Error(res.error || '下载失败');
+          const res = await postJson('/api/vision/check', { all: true });
+          if (res.ok === false) throw new Error(res.error || '检查失败');
           const failed = Object.entries(res.results || {}).filter(([, v]) => !v.ok);
+          const ready = Object.values(res.models || {}).filter((m) => m.ready && m.sizeOk).length;
+          const total = Object.keys(res.models || {}).length;
           if (note) note.textContent = failed.length
-            ? `部分模型下载失败：${failed.map(([k]) => k).join('、')}（可稍后重试，失败会自动降级到纯规则）`
-            : '本地模型已就绪，可直接使用模型模式。';
-          toast(failed.length ? '部分模型下载失败，已保留纯规则兜底' : '本地模型已就绪');
+            ? `内置模型 ${ready}/${total} 完好；异常：${failed.map(([k, v]) => `${k}（${v.error || '缺失'}）`).join('、')}（将自动降级到纯规则）`
+            : `内置模型 ${ready}/${total} 全部完好，可直接使用模型模式。`;
+          toast(failed.length ? `内置模型有 ${failed.length} 项异常，已保留纯规则兜底` : '内置模型文件完整');
         } catch (err) {
-          if (note) note.textContent = `下载失败：${err.message}（不影响 0 模型纯规则）`;
-          toast(`模型下载失败：${err.message}`, 'err');
+          if (note) note.textContent = `检查失败：${err.message}（不影响 0 模型纯规则）`;
+          toast(`检查内置模型失败：${err.message}`, 'err');
         } finally {
           btn.disabled = false;
         }
@@ -2597,11 +2599,15 @@ async function fillPdfSettings() {
 }
 
 function renderPdfSettingsPanel(panel, mode, status = {}) {
-  const ready = Object.values(status.models || {}).filter((m) => m.ready).length;
-  const total = Object.keys(status.models || {}).length;
+  const models = Object.values(status.models || {});
+  const ready = models.filter((m) => m.ready && m.sizeOk).length;
+  const total = models.length;
+  const statusText = ready === total && total > 0
+    ? `内置模型：${ready}/${total} 已就绪（随应用内置，无需联网下载）`
+    : `内置模型：${ready}/${total} 完好（缺失或损坏时自动降级到纯规则）`;
   panel.innerHTML = `
     <div class="pdf-layout-panel">
-      <p class="pdf-layout-intro">选择 PDF 分段与版面解析方式。该设置同时作用于「翻译页 / 重新规则分段」与「精读页」，不消耗大模型 token；本地模型只用于扫描页与复杂版式识别。</p>
+      <p class="pdf-layout-intro">选择 PDF 分段与版面解析方式。该设置同时作用于「翻译页 / 重新规则分段」与「精读页」，不消耗大模型 token；内置轻量模型只用于扫描页与复杂版式识别。</p>
       <div class="pdf-layout-options">
         ${PDF_LAYOUT_OPTIONS.map((o) => `
           <label class="pdf-layout-card ${mode === o.id ? 'active' : ''}" data-pdf-layout="${o.id}">
@@ -2611,9 +2617,9 @@ function renderPdfSettingsPanel(panel, mode, status = {}) {
           </label>`).join('')}
       </div>
       <div class="pdf-layout-foot">
-        <span class="pdf-model-status" id="pdf-model-status">本地模型：${ready}/${total} 已就绪（缓存目录：${status.modelDir || '—'}）</span>
+        <span class="pdf-model-status" id="pdf-model-status">${statusText}</span>
         <div class="pdf-layout-actions">
-          <button type="button" class="btn tiny" id="btn-download-vision-models">预下载本地模型</button>
+          <button type="button" class="btn tiny" id="btn-download-vision-models" title="检查随应用内置的模型文件是否齐全">检查内置模型</button>
           <button type="button" class="btn primary tiny" id="btn-save-pdf-layout">保存解析模式</button>
         </div>
       </div>

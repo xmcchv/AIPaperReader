@@ -2380,7 +2380,7 @@ async function reruleSegmentAll() {
     setPref('ai', '0');
     if (el.aiSegment) el.aiSegment.checked = false;
     refreshAfterSegBatch();
-    toast(`已按「${modeName}」重新切分 ${state.pages.length} 页，并清除全部手动分段覆盖（未消耗模型 token）`, 'ok');
+    toast(`已按「${modeName}」重新切分 ${state.pages.length} 页，并清除全部手动分段覆盖（未消耗大模型 token）`, 'ok');
     setTimeout(maybeAutoTranslate, 200);
   } finally {
     if (btn) btn.disabled = false;

@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { ensureModel } from './models.mjs';
+import { requireModel } from './models.mjs';
 
 const require = createRequire(import.meta.url);
 let ortPromise = null;
@@ -32,7 +32,7 @@ async function getOrt() {
 /** 获取（并缓存）某个模型的推理会话 */
 async function getSession(name) {
   if (sessions.has(name)) return sessions.get(name);
-  const file = await ensureModel(name);
+  const file = requireModel(name);
   const ort = await getOrt();
   const session = await ort.InferenceSession.create(file, {
     executionProviders: ['wasm'],

@@ -1,10 +1,10 @@
 /**
- * RapidOCR（PP-OCRv4 mobile，det 4.75 MB + rec 10.84 MB + cls 0.59 MB）纯 WASM 推理。
+ * RapidOCR（PP-OCRv4 mobile，det 4.75 MB + rec 10.84 MB，内置模型）纯 WASM 推理。
  * 仅用于扫描页或文字层极稀疏的页面；数字原生 PDF 一律使用 pdf.js 原生文本层。
  */
 import fs from 'node:fs';
 import { cropRgb, resizeRgb, toNchw } from './image.mjs';
-import { ensureModel, modelPath } from './models.mjs';
+import { requireModel, modelPath } from './models.mjs';
 import { runInference } from './runtime.mjs';
 
 const DET_MEAN = [0.485, 0.456, 0.406];
@@ -136,7 +136,7 @@ async function recognizeLine(lineRgb) {
  * @returns {Promise<Array<{text:string,x0,y0,x1,y1,score:number}>>}
  */
 export async function ocrPage(image, { maxSide = 1280, threshold = 0.3 } = {}) {
-  await ensureModel('ocrDict');
+  requireModel('ocrDict');
   const { data, width, height, channels = 3 } = image;
   const { w, h, scaleX, scaleY } = detSize(width, height, maxSide);
   const rgb = resizeRgb(data, width, height, w, h, channels);

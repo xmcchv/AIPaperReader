@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import { cropRgb, resizeRgb, toNchw } from './image.mjs';
-import { ensureModel, modelPath } from './models.mjs';
+import { requireModel, modelPath } from './models.mjs';
 import { runInference } from './runtime.mjs';
 
 const SIZE = 488;
@@ -139,7 +139,7 @@ export function tableMatrixToMarkdown(rows) {
  * @param {Array<{text,x0,y0,x1,y1}>} texts 相对该区域的文本行/单元格（像素坐标）
  */
 export async function recognizeTable(image, texts = []) {
-  await ensureModel('tableConfig');
+  requireModel('tableConfig');
   const input = preprocess(image);
   const out = await runInference('table', (ort) => ({
     x: new ort.Tensor('float32', input, [1, 3, SIZE, SIZE]),

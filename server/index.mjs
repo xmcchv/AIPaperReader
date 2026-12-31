@@ -541,7 +541,7 @@ const server = http.createServer(async (req, res) => {
   const { pathname } = url;
 
   try {
-    // 本地轻量版面解析（按需下载 ONNX 模型，失败自动降级到纯规则）
+    // 本地轻量版面解析（使用随应用内置 ONNX 模型，缺失时自动降级到纯规则）
     if (pathname.startsWith('/api/vision/')) {
       if (await handleVisionApi(req, res, url)) return;
     }

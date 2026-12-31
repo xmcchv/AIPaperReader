@@ -5,7 +5,7 @@ import { decodeStructure, parseTableHtml, tableMatrixToMarkdown } from '../serve
 import { decodeDetMap, decodeRec } from '../server/vision/ocr.mjs';
 import { orderLines, detectColumnSplit } from '../server/vision/order.mjs';
 import { LAYOUT_LABELS, LAYOUT_KIND } from '../server/vision/layout.mjs';
-import { MODELS, visionStatus } from '../server/vision/models.mjs';
+import { MODELS, MODEL_DIR, modelPath, requireModel, visionStatus } from '../server/vision/models.mjs';
 
 let passed = 0;
 function test(name, fn) {
@@ -99,13 +99,21 @@ test('detectColumnSplit 与 orderLines 恢复双栏阅读顺序', () => {
   assert.deepEqual(ordered.map((l) => l.text), ['title', 'L1', 'L2', 'R1', 'R2']);
 });
 
-test('模型注册表与类别映射完整', () => {
+test('内置模型注册表、类别映射与文件完整性', () => {
   assert.equal(LAYOUT_LABELS.length, 23);
   assert.equal(LAYOUT_KIND.table, 'table');
   assert.equal(LAYOUT_KIND.formula, 'formula');
-  assert.ok(MODELS.layout && MODELS.table && MODELS.ocrDet && MODELS.ocrRec && MODELS.ocrCls);
+  assert.ok(MODELS.layout && MODELS.table && MODELS.tableConfig && MODELS.ocrDet && MODELS.ocrRec && MODELS.ocrDict);
   const st = visionStatus();
+  assert.equal(st.bundled, true);
+  assert.equal(st.modelDir, MODEL_DIR);
   assert.equal(Object.keys(st.models).length, Object.keys(MODELS).length);
+  for (const name of Object.keys(MODELS)) {
+    assert.ok(modelPath(name).startsWith(MODEL_DIR), `${name} 应指向内置目录`);
+    assert.equal(requireModel(name), modelPath(name), `${name} 内置文件应完好`);
+    assert.equal(st.models[name].ready, true, `${name} 应就绪`);
+    assert.equal(st.models[name].sizeOk, true, `${name} 大小应匹配`);
+  }
 });
 
 console.log(`\n${passed} tests passed`);

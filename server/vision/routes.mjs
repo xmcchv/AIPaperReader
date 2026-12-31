@@ -1,12 +1,12 @@
 /**
- * 本地轻量版面解析 API（按需触发，模型未就绪时自动降级到纯规则）。
- *   GET  /api/vision/status     模型就绪状态
- *   POST /api/vision/download   按需下载指定模型
+ * 本地轻量版面解析 API（使用内置模型，离线可用，缺失时自动降级到纯规则）。
+ *   GET  /api/vision/status     内置模型就绪状态
+ *   POST /api/vision/check      检查内置模型文件是否齐全（兼容 /api/vision/download）
  *   POST /api/vision/analyze    版面 / 表格 / OCR / 阅读顺序
  */
 import { sendJson, readBody, HttpError } from '../shared/http.mjs';
 import { loadConfig } from '../shared/config.mjs';
-import { MODELS, ensureModel, visionStatus } from './models.mjs';
+import { MODELS, checkModels, visionStatus } from './models.mjs';
 import { decodeBase64Bytes, cropRgb } from './image.mjs';
 import { detectLayout } from './layout.mjs';
 import { recognizeTable, linesToTable } from './table.mjs';
@@ -25,20 +25,19 @@ export async function handleVisionApi(req, res, url) {
     return true;
   }
 
-  if (req.method === 'POST' && pathname === '/api/vision/download') {
-    const body = await readBody(req);
-    const names = body.all
+  if (req.method === 'POST' && (pathname === '/api/vision/check' || pathname === '/api/vision/download')) {
+    const body = await readBody(req).catch(() => ({}));
+    const all = checkModels();
+    const names = body?.all
       ? Object.keys(MODELS)
-      : (Array.isArray(body.models) ? body.models : [body.model]).filter((n) => MODELS[n]);
-    if (!names.length) throw new HttpError(400, '没有指定要下载的模型');
+      : (Array.isArray(body?.models) ? body.models : [body?.model]).filter((n) => MODELS[n]);
+    const targets = names.length ? names : Object.keys(MODELS);
     const results = {};
-    for (const name of names) {
-      try {
-        await ensureModel(name);
-        results[name] = { ok: true };
-      } catch (err) {
-        results[name] = { ok: false, error: err.message };
-      }
+    for (const name of targets) {
+      const info = all[name];
+      results[name] = info.ready && info.sizeOk
+        ? { ok: true }
+        : { ok: false, error: !info.ready ? `内置文件缺失：${info.file}` : `文件大小异常：${info.file}（${info.size} / ${info.bytes} 字节）` };
     }
     sendJson(res, 200, { ok: true, results, ...visionStatus() });
     return true;
@@ -101,7 +100,7 @@ export async function handleVisionApi(req, res, url) {
       result.elapsed = Date.now() - started;
       sendJson(res, 200, result);
     } catch (err) {
-      // 模型不可用 / 下载失败 / 推理异常：让调用方无感退回规则路径
+      // 内置模型缺失 / 推理异常：让调用方无感退回规则路径
       sendJson(res, 200, { ok: false, fallback: true, reason: err.message, elapsed: Date.now() - started });
     }
     return true;
