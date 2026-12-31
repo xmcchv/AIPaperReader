@@ -7,6 +7,7 @@
  * 解析出的段落同时拼成纯文本，供精读/追问使用
  */
 import { isSectionTitle } from './text.js';
+import { reconstructTables, insideTable } from './table-rules.mjs';
 
 const PDFJS_LOCAL = '/vendor/pdfjs/pdf.min.mjs';
 const WORKER_LOCAL = '/vendor/pdfjs/pdf.worker.min.mjs';
@@ -706,7 +707,43 @@ function readingOrder(paras, segments) {
 
 /** 一页的完整解析：文本项 → 段落（含坐标、栏号、类型） */
 export function buildPageParagraphs(items, pageWidth, pageHeight, pageIndex = 0) {
-  const boxes = itemBoxes(items, pageHeight);
+  // 规则表格还原：与 blocks.js 共用同一识别器，保证原文栏热区与译文块位置一致
+  let sourceItems = items;
+  const tableParas = [];
+  try {
+    const tables = reconstructTables(items, { pageWidth, pageHeight });
+    if (tables.length) {
+      const pdfBox = (it) => {
+        const x0 = it.transform?.[4] ?? 0;
+        const baseline = it.transform?.[5] ?? 0;
+        return {
+          x0,
+          x1: x0 + (it.width || 0),
+          top: baseline + (it.height || 0),
+          bottom: baseline,
+        };
+      };
+      sourceItems = items.filter((it) => !tables.some((t) => insideTable(pdfBox(it), t, 2)));
+      for (const t of tables) {
+        tableParas.push({
+          id: `t${pageIndex}-${tableParas.length}`,
+          page: pageIndex,
+          text: t.markdown,
+          kind: 'table',
+          rects: [{
+            page: pageIndex,
+            x0: t.x0,
+            y0: pageHeight - t.yTop,
+            x1: t.x1,
+            y1: pageHeight - t.yBottom,
+          }],
+        });
+      }
+    }
+  } catch {
+    /* 表格识别失败则退回普通段落解析 */
+  }
+  const boxes = itemBoxes(sourceItems, pageHeight);
   const lines = visualLines(boxes);
   const { twoColumn, midX } = detectLayout(lines, boxes, pageWidth);
 
@@ -742,7 +779,7 @@ export function buildPageParagraphs(items, pageWidth, pageHeight, pageIndex = 0)
 
   const allSegments = [...merged.values()];
   return {
-    paras: readingOrder(groupParagraphs(allSegments, pageIndex, pageHeight), allSegments),
+    paras: [...tableParas, ...readingOrder(groupParagraphs(allSegments, pageIndex, pageHeight), allSegments)],
     twoColumn,
     midX,
     segments: allSegments,
@@ -865,7 +902,7 @@ export function blocksToParas(blocks, pages) {
     .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
   list.forEach((b, i) => {
     const page = clampPage(b.page);
-    const text = String(b.text || '').replace(/\s+/g, ' ').trim();
+    const text = b.kind === 'table' ? String(b.text || '').trim() : String(b.text || '').replace(/\s+/g, ' ').trim();
     if (!pages[page] || !text) return;
 
     const rects = [];
@@ -889,6 +926,7 @@ export function blocksToParas(blocks, pages) {
       page,
       text,
       kind: b.kind || 'body',
+      section: b.section || '',
       heading: b.kind === 'heading',
       caption: b.kind === 'caption',
       rects,

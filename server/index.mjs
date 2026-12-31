@@ -21,6 +21,7 @@ import { handleLibraryApi } from './paper/library-routes.mjs';
 import { backfillPdfHashes, reconcilePdfFlags } from './paper/organizer.mjs';
 import { handleStoreApi } from './paper/store-adapter.mjs';
 import { handleTranslateApi } from './translate/routes.mjs';
+import { handleVisionApi } from './vision/routes.mjs';
 import { preparePaperBody, readingMessages, structureMessages, askMessages, summaryMessages } from './prompts.mjs';
 import { buildAskContext } from './context.mjs';
 import { fetchArxivPaper } from './paper.mjs';
@@ -540,6 +541,11 @@ const server = http.createServer(async (req, res) => {
   const { pathname } = url;
 
   try {
+    // 本地轻量版面解析（按需下载 ONNX 模型，失败自动降级到纯规则）
+    if (pathname.startsWith('/api/vision/')) {
+      if (await handleVisionApi(req, res, url)) return;
+    }
+
     // 翻译：新前缀 /api/translate/*，旧路径别名一并兼容
     if (
       pathname.startsWith('/api/translate/') ||

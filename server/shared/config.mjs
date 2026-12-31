@@ -107,6 +107,11 @@ export const DEFAULT_CONFIG = {
    * apiKey 与上面同规则加密（api_key_enc），免费引擎不需要 Key。
    */
   translate: { provider: 'free', providers: {} },
+  /**
+   * PDF 本地版面解析：auto = 只在复杂版式/扫描页按需加载轻量 ONNX 模型，
+   * off = 完全使用纯规则，on = 所有页面都跑版面检测。
+   */
+  pdf_layout: 'auto',
 };
 
 const MAX_TOKENS_CAP = 131072;

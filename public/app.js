@@ -1,6 +1,7 @@
 import { createDiagram } from './diagram.js';
 import { createPdfView, openPdfDocument } from './pdfview.js';
 import { extractDocumentBlocks } from './blocks.js';
+import { enhanceBlocksWithVision, clearVisionCache } from './vision-client.js';
 import { renderMathIn } from './math.js';
 import { getReportHtml, printReport, qaPairs, reportFilename, saveReportHtml } from './report.js';
 import { escapeHtml, isSectionTitle, markAskCitations, parseReading, renderBlocks, splitParagraphs } from './text.js';
@@ -743,16 +744,40 @@ async function deleteLibraryPaper(id) {
  * 抽一份 PDF 的规范分块（与翻译页同一套 extractor），失败返回 null。
  * 精读页自己上传的 PDF 也走这条路，所以第一次打开就有共享分块。
  */
+/** 轻量采样哈希：给上传的 PDF 生成稳定的视觉缓存键，避免空白键跨论文串缓存 */
+function quickBytesHash(bytes) {
+  let h = 2166136261;
+  const n = bytes.length;
+  const step = Math.max(1, Math.floor(n / 16384));
+  for (let i = 0; i < n; i += step) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619);
+  }
+  return `${n.toString(36)}-${(h >>> 0).toString(36)}`;
+}
+
 async function buildSharedBlocks(bytes, { quiet = false } = {}) {
   try {
     const source = bytes?.url || typeof bytes === 'string' ? bytes : bytes.slice(0);
     const doc = await openPdfDocument(source);
     const total = doc.numPages;
-    const blocks = await extractDocumentBlocks(doc, {
+    let blocks = await extractDocumentBlocks(doc, {
       onProgress: (done, all) => {
         if (!quiet) $('#upload-status').textContent = `正在提取分块 ${done}/${all}…`;
       },
     });
+    // 按需启用本地轻量版面/OCR/表格模型（扫描页与复杂版式）；失败自动降级到纯规则
+    try {
+      blocks = await enhanceBlocksWithVision(doc, blocks, {
+        hash: typeof source === 'string' ? source : quickBytesHash(source),
+        quiet,
+        onProgress: (done, all) => {
+          if (!quiet) $('#upload-status').textContent = `正在版面解析 ${done}/${all}…`;
+        },
+      });
+    } catch (err) {
+      console.warn('[vision] 版面增强跳过', err);
+    }
     try {
       doc.destroy();
     } catch {
@@ -978,6 +1003,7 @@ function setPaper(paper, { keepReading = false } = {}) {
   // applyPaperRecord 传 keepReading:true，序号由 loadPaperById 统一递增，避免双重计数。
   if (!keepReading) {
     paperSwitchSeq += 1;
+    clearVisionCache();
     state.paperId = '';
     hidePaperLoading();
   }

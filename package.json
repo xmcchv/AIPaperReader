@@ -25,6 +25,9 @@
     "test:pdf-render": "node scripts/test-pdf-render.mjs",
     "test:markdown-table": "node scripts/test-markdown-table.mjs",
     "test:markdown-ext": "node scripts/test-markdown-ext.mjs",
+    "test:pdf-rules": "node scripts/test-pdf-rules.mjs",
+    "test:vision": "node scripts/test-vision.mjs",
+    "test:vision-client": "node scripts/test-vision-client.mjs",
     "desktop": "electron .",
     "desktop:build": "node scripts/desktop-build.mjs --dir",
     "desktop:dist": "node scripts/desktop-build.mjs",
@@ -51,7 +54,24 @@
       "public/**/*",
       "tools/**/*",
       "assets/**/*",
-      "package.json"
+      "package.json",
+      "node_modules/onnxruntime-web/package.json",
+      "node_modules/onnxruntime-web/dist/ort.node.min.mjs",
+      "node_modules/onnxruntime-web/dist/ort.node.min.js",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
+      "!node_modules/onnxruntime-web/dist/*.map",
+      "!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*.wasm",
+      "!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*.mjs",
+      "!node_modules/onnxruntime-web/dist/ort.all.*",
+      "!node_modules/onnxruntime-web/dist/ort.bundle.*",
+      "!node_modules/onnxruntime-web/dist/ort.js",
+      "!node_modules/onnxruntime-web/dist/ort.mjs",
+      "!node_modules/onnxruntime-web/dist/ort.min.*",
+      "!node_modules/onnxruntime-web/dist/ort.jspi.*",
+      "!node_modules/onnxruntime-web/dist/ort.wasm.*",
+      "!node_modules/onnxruntime-web/dist/ort.webgl.*",
+      "!node_modules/onnxruntime-web/dist/ort.webgpu.*"
     ],
     "win": {
       "signAndEditExecutable": true,
@@ -74,5 +94,8 @@
       ],
       "category": "Office"
     }
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.31.1"
   }
 }

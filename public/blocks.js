@@ -8,6 +8,9 @@
  *   7. 碎片后处理（续行、断词、公式夹断）→ 8. 排阅读顺序
  */
 
+import { reconstructTables, insideTable } from './table-rules.mjs';
+import { annotateSections } from './outline-tree.mjs';
+
 const LIGATURES = {
   'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'ft', 'ﬆ': 'st',
 };
@@ -2034,7 +2037,47 @@ export async function extractDocumentBlocks(doc, { onProgress } = {}) {
     } catch {
       res = { blocks: [] };
     }
-    pages.push({ num: i, w: viewport.width, h: viewport.height, blocks: res.blocks || [] });
+    const pageBlocks = res.blocks || [];
+    // 规则表格还原：把三线表/无框表从正文行中剥离，单独输出 GFM Markdown 块
+    try {
+      const tables = reconstructTables(res.items || content.items, {
+        pageWidth: viewport.width,
+        pageHeight: viewport.height,
+        gutter: res.gutter,
+      });
+      if (tables.length) {
+        const kept = (content.items || []).filter(
+          (it) => !tables.some((t) => insideTable({ x0: it.transform?.[4] ?? it.x0, x1: (it.transform?.[4] ?? 0) + (it.width ?? 0), top: (it.transform?.[5] ?? 0) + (it.height ?? 0), bottom: it.transform?.[5] ?? 0 }, t, 2)),
+        );
+        let bodyBlocks = pageBlocks;
+        if (kept.length !== (content.items || []).length) {
+          try {
+            bodyBlocks = extractPageBlocks({ ...content, items: kept }, viewport.width, viewport.height).blocks || [];
+          } catch {
+            bodyBlocks = pageBlocks;
+          }
+        }
+        const merged = bodyBlocks.slice();
+        for (const t of tables) {
+          merged.push({
+            order: 0,
+            text: t.markdown,
+            x: t.x0,
+            y: t.yTop,
+            w: t.x1 - t.x0,
+            h: t.yTop - t.yBottom,
+            size: 10,
+            kind: 'table',
+          });
+        }
+        merged.sort((a, b) => b.y - a.y);
+        pageBlocks.length = 0;
+        pageBlocks.push(...merged);
+      }
+    } catch {
+      /* 表格识别失败不影响正文抽取 */
+    }
+    pages.push({ num: i, w: viewport.width, h: viewport.height, blocks: pageBlocks });
     if (page.cleanup) page.cleanup();
   }
 
@@ -2043,10 +2086,11 @@ export async function extractDocumentBlocks(doc, { onProgress } = {}) {
   const out = [];
   for (const p of pages) {
     for (const b of p.blocks) {
-      const text = String(b.text || '').replace(/\s+/g, ' ').trim();
+      // 表格保留 Markdown 换行；其余文本压成单行
+      const text = b.kind === 'table' ? String(b.text || '').trim() : String(b.text || '').replace(/\s+/g, ' ').trim();
       if (!text) continue;
-      // 图内标注与独立公式不单独进论文库；跨公式被隔开的半句已在 joinAcrossFormulas 中接回成完整段落
-      if (b.kind === 'annotation' || b.kind === 'formula') continue;
+      // 图内标注不进论文库；独立公式按 kind=formula 保留（不再丢弃），供精读/译文按需展示
+      if (b.kind === 'annotation') continue;
       out.push({
         page: p.num - 1,
         order: out.length,
@@ -2102,7 +2146,8 @@ export async function extractDocumentBlocks(doc, { onProgress } = {}) {
     joined.push(b);
   }
 
-  return joined.map((b, i) => ({
+  const { sections, byBlock } = annotateSections(joined);
+  const result = joined.map((b, i) => ({
     page: b.page,
     order: i,
     text: b.text,
@@ -2111,6 +2156,9 @@ export async function extractDocumentBlocks(doc, { onProgress } = {}) {
     w: b.w,
     h: b.h,
     kind: b.kind,
+    section: byBlock[i] || '',
     extraBoxes: b.extraBoxes && b.extraBoxes.length ? b.extraBoxes : null,
   }));
+  result.sections = sections;
+  return result;
 }
