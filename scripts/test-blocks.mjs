@@ -712,4 +712,41 @@ await test('公式密集左栏 + 整行右栏（band 数悬殊）仍识别窄栏
   assert(right.every((b) => !b.text.includes('Left column')), '右栏块不得混入左栏正文');
 });
 
+await test('OCR 词块碎片单栏页不误判栏缝，整行不被切成碎块', () => {
+  // 复现 VO_Fiorini 1998 第 26 页：OCR 文本层把每行切成 3 个词块，
+  // 加上大量图内短标签垫高 band 总数后，旧的按行数穿越比例会放行假栏缝，
+  // 导致每行被拆成左/中/右三段，选行新建一段就变成多个碎框。
+  const items = [];
+  const lines = [
+    ['every one second. Obstacle 2 is on', 'a collision course with the robot with which', 'it collides'],
+    ['approximately at t = 5S, as shown', 'by the grey circle in', 'Figure 15.'],
+    ['Computing a single avoidance', 'maneuver resulted in the trajectory shown', 'in Figure 16,'],
+    ['where the robot avoids obstacle 4', 'with a front maneuver, obstacle 2', 'with a rear maneuver,'],
+    ['and obstacle 3', 'with a right maneuver', 'for the robot'],
+    ['The environment consists', 'of five circles representing', 'a robot and four obstacles'],
+    ['The velocities are represented', 'by bars attached to the', 'robot and the obstacles'],
+    ['Each moving obstacle', 'has a constant velocity', 'in this example'],
+  ];
+  lines.forEach((parts, li) => {
+    const base = 400 - li * 28;
+    let x = 115;
+    parts.forEach((s) => {
+      const w = s.length * 5.0;
+      items.push(item(s, { x, base, size: 8, width: w }));
+      x += w + 8; // OCR 词块间约 8pt 空隙，远小于栏缝
+    });
+  });
+  // 图内/公式区的大量短碎片（真实 OCR 页面常见），把 band 总数垫高
+  for (let i = 0; i < 64; i++) {
+    const x = i % 2 ? 520 + (i % 8) * 5 : 120 + (i % 8) * 5;
+    items.push(item('.', { x, base: 760 - i * 4, size: 8, width: 2 }));
+  }
+  const res = extractPageBlocks(tc(items), 631, 808, { joinFormulas: false });
+  assert.equal(res.columns, 1, `OCR 单栏页不应检出栏缝：${JSON.stringify(res.stats)} gutter=${res.gutter}`);
+  const target = res.lines.find((l) => String(l.text).includes('every one second'));
+  assert(target, '应保留整行文本');
+  assert(target.text.includes('it collides'), `整行应包含右侧词块：${target.text}`);
+  assert(target.x1 > 500, `整行应横跨整个栏宽而非碎成三段：${Math.round(target.x1)}`);
+});
+
 console.log(`\nblocks tests ok (${passed} groups)`);

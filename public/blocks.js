@@ -248,6 +248,7 @@ function detectGutter(items, pageWidth, pageHeight) {
     let left = 0;
     let right = 0;
     let cross = 0;
+    let crossChars = 0;
     let leftChars = 0;
     let rightChars = 0;
     let leftMax = -Infinity;
@@ -263,6 +264,7 @@ function detectGutter(items, pageWidth, pageHeight) {
         if (b.x0 < rightMin) rightMin = b.x0;
       } else {
         cross++;
+        crossChars += b.chars;
       }
     }
     const total = lines.length;
@@ -271,10 +273,13 @@ function detectGutter(items, pageWidth, pageHeight) {
     if (leftChars < totalChars * 0.1 || rightChars < totalChars * 0.1) continue;
     // 真正栏缝处几乎没有行穿过；允许极少数跨栏通栏元素，但穿越越多越不像栏缝
     if (cross > Math.max(2, Math.round(total * 0.1))) continue;
+    // OCR 词块会把单栏整行切成多个碎片，碎片数虚高时按行数算穿越比例会放行假栏缝；
+    // 用穿越字符占比兜底：真实栏缝穿越的文本极少，假栏缝会切穿大量正文。
+    if (crossChars > Math.max(12, totalChars * 0.15)) continue;
     const band = rightMin - leftMax;
     if (band < minBand) continue;
     // 重罚穿越行：否则栏内公式/短行之间的空隙偶尔也会凑出更宽的带，把栏缝选偏
-    const score = band - cross * 3 + Math.min(left, right) * 0.15 + Math.min(leftChars, rightChars) / totalChars * 4;
+    const score = band - cross * 3 - crossChars / totalChars * 20 + Math.min(left, right) * 0.15 + Math.min(leftChars, rightChars) / totalChars * 4;
     if (!best || score > best.score) best = { score, x: (leftMax + rightMin) / 2 };
   }
   return best ? best.x : null;
