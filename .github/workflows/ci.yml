@@ -26,3 +26,7 @@ jobs:
         run: node scripts/check.mjs
       - name: Smoke test
         run: node scripts/smoke.mjs
+      - name: Vision modules & bundled models check
+        run: |
+          node scripts/test-vision.mjs
+          node scripts/test-vision-client.mjs
