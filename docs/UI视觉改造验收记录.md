@@ -53,7 +53,7 @@
 
 ## 3. 截图矩阵
 
-全部 31 张最终截图保存在 [ui-preview-v2](ui-preview-v2/)；历史基线可对照 [ui-preview/before-translate.png](ui-preview/before-translate.png)、[before-paper.png](ui-preview/before-paper.png)、[before-kg.png](ui-preview/before-kg.png)。
+全部 31 张最终截图保存在 [ui-preview-v2](ui-preview-v2/)；历史基线可对照 [ui-preview/before-translate.webp](ui-preview/before-translate.webp)、[before-paper.webp](ui-preview/before-paper.webp)、[before-kg.webp](ui-preview/before-kg.webp)。
 
 | 组合 | 覆盖 |
 | --- | --- |
@@ -65,25 +65,25 @@
 
 ### 精选：默认浅色三视图
 
-![翻译视图：中性表面、清晰分组工具条与译文卡片](ui-preview-v2/after-loaded-translate-light.png)
+![翻译视图：中性表面、清晰分组工具条与译文卡片](ui-preview-v2/after-loaded-translate-light.webp)
 
-![精读视图：PDF 保持白纸，三栏表面收敛为中性色](ui-preview-v2/after-loaded-paper-light.png)
+![精读视图：PDF 保持白纸，三栏表面收敛为中性色](ui-preview-v2/after-loaded-paper-light.webp)
 
-![知识图谱：中性画布，节点/连线/标签使用语义 token](ui-preview-v2/after-loaded-kg-light.png)
+![知识图谱：中性画布，节点/连线/标签使用语义 token](ui-preview-v2/after-loaded-kg-light.webp)
 
 ### 统一主题面板与深色模式
 
-![统一主题面板：实时色板与三套材质预览](ui-preview-v2/after-loaded-theme-light.png)
+![统一主题面板：实时色板与三套材质预览](ui-preview-v2/after-loaded-theme-light.webp)
 
-![深色精读视图：石墨中性表面与高对比强调色](ui-preview-v2/after-loaded-paper-dark.png)
+![深色精读视图：石墨中性表面与高对比强调色](ui-preview-v2/after-loaded-paper-dark.webp)
 
 其余截图命名规则：
 
-- `after-loaded-<view>-light|dark.png`：默认皮肤，三视图与主题弹窗（`view=theme`）
-- `after-loaded-<view>-glass-light|dark.png`：Windows 毛玻璃
-- `after-loaded-<view>-liquid-light|dark.png`：iOS 液态玻璃
-- `after-loaded-<view>-light-1024|760.png`：窄窗口
-- `after-loaded-<view>-light-zoom200.png`：等效 200% 缩放
+- `after-loaded-<view>-light|dark.webp`：默认皮肤，三视图与主题弹窗（`view=theme`）
+- `after-loaded-<view>-glass-light|dark.webp`：Windows 毛玻璃
+- `after-loaded-<view>-liquid-light|dark.webp`：iOS 液态玻璃
+- `after-loaded-<view>-light-1024|760.webp`：窄窗口
+- `after-loaded-<view>-light-zoom200.webp`：等效 200% 缩放
 
 ## 4. 复核备注
 
@@ -99,7 +99,7 @@
 | --- | --- | --- |
 | 圆角令牌双来源 | `public/tokens.css:12/19` 同时定义 `--radius: 12px` 与 `--app-radius: 12px` 两个字面量。`public/appearance.css`（4 处 calc）、`--overlay-radius`，以及 `sidebar.css:19`、`translate/styles.raw.css:21`、`kg/styles.css:28` 等作用域桥接均消费 `--app-radius`；`ui.css` 主体 52/33/11 处消费 `--radius`/`--radius-sm`/`--radius-xs`。当前值一致，无视觉不一致；但改 `--app-radius` 不会带动 `ui.css` 主体，仍是双源隐患。 | 现状一致；令牌单源化未完全收口 |
 | Tooltip / Toast / 菜单与滚动条 | 无自定义 tooltip 组件，提示使用原生 `title`；菜单/设置浮层使用 `<dialog>`，不受 skin 重复玻璃化。滚动条在 `ui.css:30-49` 以 `color-mix(in srgb, var(--text) ...)` 消费语义色并含 hover 态；错误状态 `.reading-error`/`.dialog-error`/`.dialog-ok` 使用 `--danger`/`--ok` 令牌。但 Toast 存在三套并存实现：全局 `#toast`（`styles.css:1609`，居中、999px、`z-index:100`）、翻译页 `#toasts`（`translate/styles.raw.css:1079`，右下、9px、`z-index:200`，成功/失败用整块 `--ok`/`--danger` 纯色底）、知识图谱 `#kg-toast`（`kg/styles.css:1380`，居中、10px、`z-index:60`）；全项目 z-index 散布 1–300，无统一层级令牌。三套 Toast 文字对比度经六套色板 × 浅深计算最低 5.52:1（≥4.5:1），可读性达标，但风格与层级不统一，"toast 不只靠红/绿底色"未完全落实；截图矩阵未含 Toast/错误态专项截图。 | 可读性与 skin 隔离达标；跨视图 Toast 契约与层级令牌未完全闭环 |
-| 阶段 0 基线交付物 | `docs/ui-preview/` 有 30 张过程/基线截图（含 `before-translate.png`、`before-paper.png`、`before-kg.png`）；`docs/前端样式架构优化方案.md` 记录 CSS 分层、加载顺序与规则归属说明，7 项优化均标完成。但路线图阶段 0 要求的"规则归属图"与"控件矩形边界/间距/对齐/对比度问题清单"无独立交付物。 | 有可替代证据；独立清单缺失 |
+| 阶段 0 基线交付物 | `docs/ui-preview/` 有 30 张过程/基线截图（含 `before-translate.webp`、`before-paper.webp`、`before-kg.webp`）；`docs/前端样式架构优化方案.md` 记录 CSS 分层、加载顺序与规则归属说明，7 项优化均标完成。但路线图阶段 0 要求的"规则归属图"与"控件矩形边界/间距/对齐/对比度问题清单"无独立交付物。 | 有可替代证据；独立清单缺失 |
 | 变更与 PR 粒度说明 | git 历史中相关提交为 `faac9bd`（令牌分层与跨视图复用）、`1fc2e3a`（统一设置页与三套皮肤）、`01e83ab`（按路线图重做默认主题与三视图）等，提交信息简述范围；未按路线图 DoD 逐项记录"触及区域 / 浅深与 skin 组合 / 视觉前后差异 / 已跑检查 / 剩余风险"，本验收记录为汇总式。 | 汇总式记录，非逐 PR 清单 |
 
 补充复跑记录：2026-12-23 以空数据副本复跑 `npm run check`，通过（`checked 63 files, 0 failed`；两份生成 CSS 同步）；复跑 `npm run check:visual`，22 项通过、1 项「精读页选中态独立更新」因历史列表不足 2 条论文且该断言无 `skip` 保护而失败，属测试数据前置条件问题，与视觉改造无关。
