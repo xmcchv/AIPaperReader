@@ -388,6 +388,7 @@ export function loadConfig() {
   cfg.vision_ready = Boolean(
     (cfg.vision_base_url || cfg.base_url) && cfg.vision_model && (cfg.vision_api_key || cfg.api_key),
   );
+  cfg.pdf_layout = normalizePdfLayout(cfg.pdf_layout);
   cfg.source = file ? configOrigin : env ? 'env' : 'default';
   cfg.encrypted = Boolean(file?.api_key_enc);
   cfg.config_path = CONFIG_PATH;
@@ -442,6 +443,7 @@ export function publicConfig() {
     has_key: Boolean(cfg.api_key),
     has_vision_key: Boolean(cfg.vision_api_key),
     api_key_masked: cfg.api_key ? MASK : '',
+    pdf_layout: cfg.pdf_layout,
     translate: {
       provider: cfg.translate?.provider || 'free',
       providers: Object.fromEntries(
@@ -614,6 +616,8 @@ export function saveConfig(patch = {}) {
     }
   }
 
+  if (patch.pdf_layout !== undefined) next.pdf_layout = normalizePdfLayout(patch.pdf_layout);
+
   // 翻译段：next.translate 是 loadConfig 解出来的明文结构，不能直接落盘
   if (patch.translate && typeof patch.translate === 'object') {
     next.translate = mergeTranslateConfig(file.translate, patch.translate, passphrase);
@@ -663,6 +667,11 @@ export function saveConfig(patch = {}) {
   if (!toWrite.vision_api_key || !String(toWrite.vision_api_key).trim()) delete toWrite.vision_api_key;
   fs.writeFileSync(CONFIG_PATH, `${JSON.stringify(toWrite, null, 2)}\n`, 'utf8');
   return publicConfig();
+}
+
+/** PDF 版面解析模式：off 纯规则 0 模型 / auto 按需模型 / on 全页模型 */
+function normalizePdfLayout(v) {
+  return ['off', 'auto', 'on'].includes(v) ? v : 'auto';
 }
 
 function clampInt(v, min, max, fallback) {

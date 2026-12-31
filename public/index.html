@@ -284,7 +284,7 @@
 
     <!-- 编辑分段专属操作条：退出编辑模式自动隐藏 -->
     <div class="edit-seg-bar" id="editSegBar" hidden>
-      <button class="btn tiny" id="btnRuleSegAll" type="button" title="放弃当前 AI 分段与全部手动修改，用本地规则重新切分整篇论文（不消耗模型 token，可撤销）">重新规则分段</button>
+      <button class="btn tiny" id="btnRuleSegAll" type="button" title="放弃当前 AI 分段与全部手动修改，按「设置 → PDF 解析」选择的模式重新切分整篇论文（0 模型纯规则 / 按需 / 全页模型；不消耗大模型 token，可撤销）">重新规则分段</button>
       <button class="btn tiny danger" id="btnClearAllSeg" type="button" title="清空整篇所有页的分段（变为 0 段，便于从零手动框选；可点「撤销」回退）">全部清除</button>
       <span class="hint">作用于整篇；操作前会自动保存撤销快照，误点可点上方「撤销」恢复</span>
     </div>
@@ -1118,12 +1118,14 @@
           <button type="button" class="app-settings-tab" data-settings-tab="shelf" role="tab" aria-selected="false">书架与启动</button>
           <button type="button" class="app-settings-tab active" data-settings-tab="translate" role="tab" aria-selected="true">翻译设置</button>
           <button type="button" class="app-settings-tab" data-settings-tab="ai" role="tab" aria-selected="false">精读 AI 配置</button>
+          <button type="button" class="app-settings-tab" data-settings-tab="pdf" role="tab" aria-selected="false">PDF 解析</button>
           <button type="button" class="app-settings-tab" data-settings-tab="theme" role="tab" aria-selected="false">主题</button>
         </div>
         <div class="unified-settings-panels">
           <section class="unified-settings-panel" data-settings-panel="shelf" role="tabpanel" aria-label="书架与启动" hidden></section>
           <section class="unified-settings-panel" data-settings-panel="translate" role="tabpanel" aria-label="翻译设置"></section>
           <section class="unified-settings-panel" data-settings-panel="ai" role="tabpanel" aria-label="精读 AI 配置" hidden></section>
+          <section class="unified-settings-panel" data-settings-panel="pdf" role="tabpanel" aria-label="PDF 解析" hidden></section>
           <section class="unified-settings-panel" data-settings-panel="theme" role="tabpanel" aria-label="主题" hidden></section>
         </div>
       </div>

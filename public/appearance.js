@@ -4,7 +4,8 @@
  * 三个视图的右上角齿轮都打开同一个 #unified-settings 弹窗：
  *   1. 翻译设置（原翻译页设置表单）
  *   2. 精读 AI 配置（原精读模型配置 + 折叠的知识图谱模型配置）
- *   3. 主题（默认、Windows Fluent Mica/Acrylic、iOS 液态玻璃及外观微调）
+ *   3. PDF 解析（0 模型纯规则 / 按需本地模型 / 全页模型）
+ *   4. 主题（默认、Windows Fluent Mica/Acrylic、iOS 液态玻璃及外观微调）
  *
  * 主题的「默认配置」不写入任何 --accent/--bg 覆盖，完全沿用 theme.css；
  * 毛玻璃 / 液态玻璃通过 html[data-skin] 叠加，不改变 data-theme。
@@ -15,7 +16,7 @@ const THEME_KEY = 'paperlens.theme';
 const LEGACY_KG_THEME_KEY = 'kg-theme';
 const PREFS_KEY = 'paperlens.appearance.v1';
 const UNIFIED_ID = 'unified-settings';
-const TABS = ['shelf', 'translate', 'ai', 'theme'];
+const TABS = ['shelf', 'translate', 'ai', 'pdf', 'theme'];
 
 const SKINS = ['default', 'glass', 'liquid'];
 const SKIN_LABELS = {

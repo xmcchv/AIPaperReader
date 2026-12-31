@@ -11,7 +11,7 @@ let visionMode = null;
 async function getVisionMode() {
   if (visionMode !== null) return visionMode;
   try {
-    const res = await fetch('/api/vision/status');
+    const res = await fetch('/api/vision/status', { cache: 'no-store' });
     if (!res.ok) return (visionMode = 'off');
     const data = await res.json();
     visionMode = data.mode || 'auto';

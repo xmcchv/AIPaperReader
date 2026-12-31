@@ -1,5 +1,6 @@
 import * as pdfjsLib from '/vendor/pdfjs/pdf.min.mjs';
-import { extractPageBlocks, extractPageLines, buildBlocksFromAiGroups, buildBlocksFromSpans, toPublicBlocks, dropRunningHeaders, textInRect } from '../blocks.js';
+import { extractPageBlocks, extractPageLines, extractDocumentBlocks, buildBlocksFromAiGroups, buildBlocksFromSpans, toPublicBlocks, dropRunningHeaders, textInRect } from '../blocks.js';
+import { enhanceBlocksWithVision, clearVisionCache } from '../vision-client.js';
 import {
   getProject, putProject, getPdf, putPdf, delPdf, getLast, setLast, clearLast,
   listProjects, delProject, touchProject,
@@ -872,6 +873,7 @@ function resetDoc({ skipFlush = false } = {}) {
   state.abortBatch = true; // 停掉还在跑的翻译批次（worker 也会按 docId 自行退出）
   stopAllTranslations({ silent: true });
   state.doc = null;
+  clearVisionCache();
   state.pages = [];
   state.blocks = [];
   state.orderEdit = null;
@@ -931,6 +933,128 @@ function aiUsable() {
   return ['openai', 'gemini', 'claude'].includes(meta?.kind);
 }
 
+/** 文本归一化，用于把统一分块对回逐页规则块以保留行号与手动编辑能力 */
+function normBlockText(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** 统一分块（含表格/章节/公式/OCR）=> 翻译页可编辑块，按 y 坐标补 from/to */
+function unifiedBlockToPublic(b, p) {
+  const lines = p.lines || [];
+  let from = 0;
+  let to = 0;
+  if (lines.length) {
+    const top = Number(b.y) || 0;
+    const bottom = Math.max(0, top - (Number(b.h) || 10));
+    const hit = lines
+      .map((l, i) => ({ i: i + 1, l }))
+      .filter(({ l }) => l.yTop <= top + 2 && l.yBottom >= bottom - 2);
+    if (hit.length) {
+      from = hit[0].i;
+      to = hit[hit.length - 1].i;
+    } else {
+      let nearest = 1;
+      let dist = Infinity;
+      lines.forEach((l, i) => {
+        const d = Math.abs(l.yTop - top);
+        if (d < dist) { dist = d; nearest = i + 1; }
+      });
+      from = to = nearest;
+    }
+  }
+  return {
+    order: 0,
+    text: b.text,
+    x: b.x,
+    y: b.y,
+    w: Math.max(1, b.w || 1),
+    h: Math.max(1, b.h || 1),
+    col: 0,
+    size: b.size || 10,
+    kind: b.kind || 'body',
+    section: b.section || '',
+    engine: b.engine || '',
+    from,
+    to,
+    spans: null,
+    isArea: false,
+    canFit: true,
+    extraBoxes: b.extraBoxes || null,
+  };
+}
+
+/** 把统一分块叠加到逐页规则块上：同文本复用 from/to/spans，新增块（表格/OCR）按坐标插入 */
+function mergeUnifiedBlocks(pages, unified) {
+  const byPage = new Map();
+  for (const b of unified || []) {
+    const p = Number(b.page) || 0;
+    if (!byPage.has(p)) byPage.set(p, []);
+    byPage.get(p).push(b);
+  }
+  for (const p of pages) {
+    const list = byPage.get(p.num - 1) || [];
+    if (!list.length) continue;
+    const base = p.blocks || [];
+    const used = new Set();
+    const out = [];
+    for (const b of list) {
+      const key = normBlockText(b.text);
+      let hitIdx = -1;
+      let best = 0;
+      for (let i = 0; i < base.length; i += 1) {
+        if (used.has(i)) continue;
+        const cand = normBlockText(base[i].text);
+        if (!key || !cand) continue;
+        const score = cand === key ? 1 : (cand.includes(key) || key.includes(cand) ? 0.7 : 0);
+        if (score > best) { best = score; hitIdx = i; }
+      }
+      if (hitIdx >= 0 && best >= 0.7) {
+        used.add(hitIdx);
+        const old = base[hitIdx];
+        out.push({
+          ...old,
+          text: b.text,
+          x: b.x,
+          y: b.y,
+          w: Math.max(1, b.w || 1),
+          h: Math.max(1, b.h || 1),
+          size: b.size || old.size,
+          kind: b.kind || old.kind,
+          section: b.section || '',
+          engine: b.engine || '',
+          extraBoxes: b.extraBoxes || old.extraBoxes,
+        });
+      } else {
+        out.push(unifiedBlockToPublic(b, p));
+      }
+    }
+    for (let i = 0; i < base.length; i += 1) if (!used.has(i)) out.push(base[i]);
+    out.sort((a, b) => (b.y || 0) - (a.y || 0) || (a.x || 0) - (b.x || 0));
+    out.forEach((b, i) => { b.order = i; });
+    p.blocks = out;
+    p.groups = null;
+  }
+}
+
+/** 与精读页共用的统一分块 + 可选本地模型增强（由「PDF 解析」设置控制 0 模型 / 按需 / 全页） */
+async function applyUnifiedSegmentation() {
+  if (!state.doc || !state.pages.length) return;
+  try {
+    setBusy('正在统一分块（表格 / 章节 / 公式）…');
+    let blocks = await extractDocumentBlocks(state.doc, {
+      onProgress: (done, all) => setBusy(`正在提取分块 ${done}/${all}…`),
+    });
+    blocks = await enhanceBlocksWithVision(state.doc, blocks, {
+      hash: state.docId || state.name || 'translate',
+      quiet: true,
+      onProgress: (done, all) => setBusy(`正在版面解析 ${done}/${all}…`),
+    });
+    mergeUnifiedBlocks(state.pages, blocks);
+  } catch (err) {
+    console.warn('[unified] 统一分块跳过，沿用逐页规则', err);
+  }
+}
+
 /** 逐页取文本并切块。AI 模式下先按规则切一份做兜底，再请模型重切，失败就用兜底 */
 async function buildDocumentBlocks() {
   const useAI = Boolean(state.aiSegment) && aiUsable();
@@ -977,7 +1101,10 @@ async function buildDocumentBlocks() {
     }
   }
 
-  if (!useAI) return;
+  if (!useAI) {
+    await applyUnifiedSegmentation();
+    return;
+  }
 
   const queue = state.pages.filter((p) => p.candidateLines && p.candidateLines.length);
   const total = queue.length;
@@ -2217,17 +2344,23 @@ async function clearAllSegments() {
   toast(`已清空全部 ${state.pages.length} 页分段（原 ${totalSeg} 段）。可点「撤销」恢复，或点「重新规则分段」重新切分`, '', 6000);
 }
 
-/** 重新规则分段：丢弃 AI 分组与全部手动覆盖，重新跑本地规则切分整篇，并关闭 AI 分段开关 */
+/** 重新规则分段：丢弃 AI 分组与全部手动覆盖，重跑与精读页一致的统一分段流程，并关闭 AI 分段开关 */
 async function reruleSegmentAll() {
   if (bulkSegBusy) return;
   if (!state.doc || !state.pages.length) {
     toast('请先打开论文', 'err');
     return;
   }
+  let mode = 'auto';
+  try {
+    const st = await fetch('/api/vision/status', { cache: 'no-store' }).then((r) => r.json());
+    mode = st.mode || 'auto';
+  } catch { /* 保持默认 */ }
+  const modeName = mode === 'off' ? '0 模型纯规则' : mode === 'on' ? '本地版面模型' : '按需规则 + 本地模型';
   const ok = await confirmAction({
     title: '重新规则分段',
-    message: `确定用本地规则重新切分整篇 ${state.pages.length} 页吗？`,
-    detail: '会清除所有手动合并/拆分/删除与手动顺序，并替换当前 AI 分段结果，同时关闭顶栏「AI 分段」开关。不调用大模型、不消耗 token，操作可撤销。',
+    message: `确定按「${modeName}」重新切分整篇 ${state.pages.length} 页吗？`,
+    detail: '会清除所有手动合并/拆分/删除与手动顺序，替换当前 AI 分段结果，并关闭顶栏「AI 分段」开关。与精读页使用同一套分块流程（表格 / 章节 / 公式 / 可选本地版面模型），不消耗大模型 token，操作可撤销。可在「设置 → PDF 解析」切换 0 模型或模型模式。',
     confirmText: '重新规则分段',
   });
   if (!ok || !state.doc) return;
@@ -2239,47 +2372,15 @@ async function reruleSegmentAll() {
   stopAllTranslations({ silent: true });
   setBusy('正在按规则重新切分…');
   try {
-    const blockOpts = { joinFormulas: !state.keepFormulas };
-    const results = [];
-    for (const p of state.pages) {
-      if (state.doc !== docRef) return; // 切分期间切换了文档则中止写回
-      try {
-        const tc = await p.page.getTextContent();
-        results.push({ p, res: extractPageBlocks(tc, p.base.w, p.base.h, blockOpts) });
-      } catch (e) {
-        console.warn('规则重切页面失败', p.num, e);
-        results.push({ p, res: null });
-      }
-    }
     snapshotUndoMulti(state.pages);
-    let okPages = 0;
-    for (const { p, res } of results) {
-      p.groups = null;
-      p.rawBlocks = null;
-      p.areas = [];
-      p.orderLocked = false;
-      p.groupsEdited = false;
-      p.aiOk = false;
-      delete p.aiError;
-      if (res) {
-        p.lines = res.lines;
-        p.candidateLines = (res.lines || []).filter((l) => !l.skip);
-        p.preBlocks = res.preBlocks;
-        p.dominant = res.stats ? res.stats.dominant : 10;
-        p.columns = res.columns;
-        p.items = res.items || [];
-        p.turned = res.turnedItems || [];
-        p.gutter = res.gutter;
-        p.blocks = res.blocks;
-        okPages++;
-      }
-    }
+    await buildDocumentBlocks();
+    if (state.doc !== docRef) return; // 切分期间切换了文档则中止写回
     dropRunningHeaders(state.pages);
     state.aiSegment = false;
     setPref('ai', '0');
     if (el.aiSegment) el.aiSegment.checked = false;
     refreshAfterSegBatch();
-    toast(`已用规则重新切分 ${okPages} 页，并清除全部手动分段覆盖（未消耗模型 token）`, 'ok');
+    toast(`已按「${modeName}」重新切分 ${state.pages.length} 页，并清除全部手动分段覆盖（未消耗模型 token）`, 'ok');
     setTimeout(maybeAutoTranslate, 200);
   } finally {
     if (btn) btn.disabled = false;

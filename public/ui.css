@@ -1976,3 +1976,85 @@ html[data-theme='dark'] .kg-view .node rect {
   max-width: 340px;
   font: inherit;
 }
+
+/* -------------------------- PDF 解析模式设置 -------------------------- */
+
+.pdf-layout-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pdf-layout-intro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-3, var(--muted));
+}
+
+.pdf-layout-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-layout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+
+.pdf-layout-card:hover {
+  border-color: var(--accent);
+}
+
+.pdf-layout-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pdf-layout-card input[type='radio'] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pdf-layout-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink, var(--text));
+}
+
+.pdf-layout-desc {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-3, var(--muted));
+}
+
+.pdf-layout-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.pdf-model-status {
+  font-size: 11.5px;
+  color: var(--ink-3, var(--muted));
+  word-break: break-all;
+}
+
+.pdf-layout-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}

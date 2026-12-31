@@ -2524,8 +2524,105 @@ function exportDiagram() {
   toast('已导出 SVG');
 }
 
+/* ------------------------------ PDF 解析模式设置 ------------------------------ */
+const PDF_LAYOUT_OPTIONS = [
+  { id: 'off', name: '0 模型 · 纯规则', desc: '只用 pdf.js 文本层与坐标规则还原表格、章节与公式；零模型下载，速度最快，适合绝大多数数字版论文。' },
+  { id: 'auto', name: '按需模型（默认）', desc: '数字版论文走 0 模型；仅扫描页或复杂版式才调用本地轻量 ONNX 模型（版面 / 表格 / OCR）。' },
+  { id: 'on', name: '直接使用模型', desc: '每一页都跑版面检测、表格结构与 OCR；版式最完整但耗时更长，首次需下载约 30MB 本地模型到数据目录。' },
+];
+
+async function fillPdfSettings() {
+  const panel = document.querySelector('[data-settings-panel="pdf"]');
+  if (!panel) return;
+  if (!panel.dataset.bound) {
+    panel.dataset.bound = '1';
+    panel.addEventListener('click', async (ev) => {
+      const card = ev.target.closest('[data-pdf-layout]');
+      if (card) {
+        panel.querySelectorAll('[data-pdf-layout]').forEach((el) => {
+          el.classList.toggle('active', el === card);
+          const input = el.querySelector('input');
+          if (input) input.checked = el === card;
+        });
+        return;
+      }
+      if (ev.target.closest('#btn-save-pdf-layout')) {
+        const mode = panel.querySelector('input[name="pdf_layout"]:checked')?.value || 'auto';
+        const btn = panel.querySelector('#btn-save-pdf-layout');
+        btn.disabled = true;
+        try {
+          const res = await postJson('/api/config', { pdf_layout: mode });
+          if (res.ok === false) throw new Error(res.error || '保存失败');
+          clearVisionCache();
+          toast(`已切换为「${PDF_LAYOUT_OPTIONS.find((o) => o.id === mode)?.name || mode}」，重新打开或点「重新规则分段」生效`);
+          await fillPdfSettings();
+        } catch (err) {
+          toast(`保存失败：${err.message}`, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (ev.target.closest('#btn-download-vision-models')) {
+        const btn = panel.querySelector('#btn-download-vision-models');
+        const note = panel.querySelector('#pdf-model-status');
+        btn.disabled = true;
+        if (note) note.textContent = '正在下载本地轻量模型（约 30MB，仅首次）…';
+        try {
+          const res = await postJson('/api/vision/download', { all: true });
+          if (res.ok === false) throw new Error(res.error || '下载失败');
+          const failed = Object.entries(res.results || {}).filter(([, v]) => !v.ok);
+          if (note) note.textContent = failed.length
+            ? `部分模型下载失败：${failed.map(([k]) => k).join('、')}（可稍后重试，失败会自动降级到纯规则）`
+            : '本地模型已就绪，可直接使用模型模式。';
+          toast(failed.length ? '部分模型下载失败，已保留纯规则兜底' : '本地模型已就绪');
+        } catch (err) {
+          if (note) note.textContent = `下载失败：${err.message}（不影响 0 模型纯规则）`;
+          toast(`模型下载失败：${err.message}`, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    });
+  }
+  // 先同步渲染，避免状态请求还没回来时用户点到空白面板
+  const prevMode = panel.querySelector('input[name="pdf_layout"]:checked')?.value || 'auto';
+  renderPdfSettingsPanel(panel, prevMode, {});
+  try {
+    const status = await fetch('/api/vision/status', { cache: 'no-store' }).then((r) => r.json());
+    renderPdfSettingsPanel(panel, status.mode || 'auto', status);
+  } catch {
+    /* 服务暂不可用时保持当前展示 */
+  }
+}
+
+function renderPdfSettingsPanel(panel, mode, status = {}) {
+  const ready = Object.values(status.models || {}).filter((m) => m.ready).length;
+  const total = Object.keys(status.models || {}).length;
+  panel.innerHTML = `
+    <div class="pdf-layout-panel">
+      <p class="pdf-layout-intro">选择 PDF 分段与版面解析方式。该设置同时作用于「翻译页 / 重新规则分段」与「精读页」，不消耗大模型 token；本地模型只用于扫描页与复杂版式识别。</p>
+      <div class="pdf-layout-options">
+        ${PDF_LAYOUT_OPTIONS.map((o) => `
+          <label class="pdf-layout-card ${mode === o.id ? 'active' : ''}" data-pdf-layout="${o.id}">
+            <input type="radio" name="pdf_layout" value="${o.id}" ${mode === o.id ? 'checked' : ''} />
+            <span class="pdf-layout-title">${o.name}</span>
+            <span class="pdf-layout-desc">${o.desc}</span>
+          </label>`).join('')}
+      </div>
+      <div class="pdf-layout-foot">
+        <span class="pdf-model-status" id="pdf-model-status">本地模型：${ready}/${total} 已就绪（缓存目录：${status.modelDir || '—'}）</span>
+        <div class="pdf-layout-actions">
+          <button type="button" class="btn tiny" id="btn-download-vision-models">预下载本地模型</button>
+          <button type="button" class="btn primary tiny" id="btn-save-pdf-layout">保存解析模式</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 function bindEvents() {
   registerSettingsTab('ai', { prepare: fillSettings });
+  registerSettingsTab('pdf', { prepare: fillPdfSettings });
 
   $('#btn-run').onclick = runAnalysis;
   $('#btn-rerun').onclick = runAnalysis;
