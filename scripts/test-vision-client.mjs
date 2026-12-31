@@ -1,6 +1,7 @@
 /** 前端版面客户端纯函数单测 */
 import assert from 'node:assert/strict';
-import { shouldUseVision, imageBoxToPdf, ocrLinesToBlocks } from '../public/vision-client.js';
+import { shouldUseVision, imageBoxToPdf, ocrLinesToBlocks, hasSuspectedTable, rebuildDigitalTables } from '../public/vision-client.js';
+import { textContentToItems, findTableCandidates, reconstructTables, tableRowsToMarkdown } from '../public/table-rules.mjs';
 import { detectColumnSplit, orderLines } from '../server/vision/order.mjs';
 
 let passed = 0;
@@ -10,13 +11,13 @@ function test(name, fn) {
   console.log(`ok ${passed} - ${name}`);
 }
 
-test('shouldUseVision 按模式与文字稀疏度分级触发', () => {
+test('shouldUseVision 按模式与文字稀疏度分级触发（数字页不跑 OCR）', () => {
   assert.equal(shouldUseVision({ textChars: 1200, mode: 'off' }), null);
   assert.equal(shouldUseVision({ textChars: 1200, mode: 'auto' }), null);
-  assert.deepEqual(shouldUseVision({ textChars: 1200, hasTables: true, mode: 'auto' }), ['layout', 'table']);
+  assert.deepEqual(shouldUseVision({ textChars: 1200, hasTables: true, mode: 'auto' }), ['layout']);
   assert.deepEqual(shouldUseVision({ textChars: 1200, complexLayout: true, mode: 'auto' }), ['layout']);
   assert.deepEqual(shouldUseVision({ textChars: 10, mode: 'auto' }), ['layout', 'table', 'ocr']);
-  assert.deepEqual(shouldUseVision({ textChars: 1200, mode: 'on' }), ['layout', 'table', 'ocr']);
+  assert.deepEqual(shouldUseVision({ textChars: 1200, mode: 'on' }), ['layout']);
 });
 
 test('imageBoxToPdf 把图像像素坐标换算回 PDF 左下原点空间', () => {
@@ -86,6 +87,43 @@ test('ocrLinesToBlocks 保留双栏阅读顺序并按位置插入表格', () => 
     ['Wide title', 'L1', 'L2', 'R1', 'R2', '| A |\n| --- |\n| 1 |', 'After'],
   );
   assert.equal(blocks.find((b) => b.kind === 'table').y, 552); // 792 - 120*2
+});
+
+function item(str, x, baseline, size = 10) {
+  const w = str.length * size * 0.5;
+  return { str, transform: [size, 0, 0, size, x, baseline], width: w, height: size };
+}
+
+test('textContentToItems 与 findTableCandidates 零模型发现疑似漏表', () => {
+  const content = { items: [] };
+  const cols = [60, 220, 360];
+  ['Method', 'TEB', 'TEB-CA'].forEach((row, ri) => {
+    ['A', 'B', 'C'].forEach((cell, ci) => content.items.push(item(cell, cols[ci], 700 - ri * 18)));
+  });
+  const items = textContentToItems(content);
+  assert.equal(items.length, 9);
+  assert.ok(items[0].x0 === 60 && items[0].size === 10);
+  assert.equal(findTableCandidates(items).length, 1);
+  assert.equal(hasSuspectedTable(items), true);
+  assert.equal(hasSuspectedTable(items, [{ x0: 50, x1: 450, yTop: 710, yBottom: 650 }]), false);
+});
+
+test('rebuildDigitalTables 用版面框+文本层还原表格，跳过已有规则表格', () => {
+  const cols = [60, 220, 360];
+  const items = [];
+  ['Method', 'TEB', 'TEB-CA'].forEach((row, ri) => {
+    ['A', 'B', 'C'].forEach((cell, ci) => items.push(item(cell, cols[ci], 700 - ri * 18)));
+  });
+  const result = {
+    pdfWidth: 612, pdfHeight: 792, imageWidth: 306, imageHeight: 396,
+    regions: [{ kind: 'table', x0: 25, y0: 40, x1: 230, y1: 80 }],
+  };
+  const glyphs = textContentToItems({ items });
+  const hits = rebuildDigitalTables(glyphs, result);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].block.engine, 'vision-text');
+  assert.ok(hits[0].block.text.includes('| A | B | C |'));
+  assert.equal(rebuildDigitalTables(glyphs, result, [hits[0].block]).length, 0);
 });
 
 console.log(`\n${passed} tests passed`);

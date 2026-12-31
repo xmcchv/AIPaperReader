@@ -1,9 +1,14 @@
 /**
  * 后端轻量 ONNX 版面解析客户端（按需触发、失败静默降级）。
- * 数字原生 PDF 优先走 pdf.js 文本层 + 规则分块；只有扫描页或复杂版式才渲染低分辨率页面图请求后端。
+ *
+ * 分级策略：
+ * - 扫描页（文本层缺失）：版面检测 + 表格结构 + OCR，整页以 OCR 重建
+ * - 数字原生页：只用版面模型定位表格区域，再由 pdf.js 文本层坐标重建 Markdown 表格；
+ *   不跑 OCR（数字页 OCR 既慢又比文本层差），也不把 OCR 乱码追加进正文
  */
 
 import { annotateSections } from './outline-tree.mjs';
+import { reconstructTables, textContentToItems, findTableCandidates, insideTable } from './table-rules.mjs';
 
 const cache = new Map(); // `${hash}:${page}:${need}` → 分析结果，避免同一页重复推理
 let visionMode = null;
@@ -21,24 +26,33 @@ async function getVisionMode() {
   return visionMode;
 }
 
-/** 把 Uint8ClampedArray RGBA 转成 RGB base64 */
-function rgbaToRgbBase64(rgba) {
-  const n = rgba.length / 4;
+/** 把 RGBA 转成 RGB base64，可只编码指定裁剪框 */
+function rgbaToRgbBase64(rgba, width = 0, height = 0, box = null) {
+  const stride = width || rgba.length / 4;
+  const x0 = box ? Math.max(0, Math.floor(box.x0)) : 0;
+  const y0 = box ? Math.max(0, Math.floor(box.y0)) : 0;
+  const x1 = box ? Math.min(stride, Math.ceil(box.x1)) : stride;
+  const y1 = box ? Math.min(height || rgba.length / 4, Math.ceil(box.y1)) : (height || rgba.length / 4);
+  const cw = Math.max(0, x1 - x0);
+  const ch = Math.max(0, y1 - y0);
   const chunks = [];
   const step = 0x8000;
-  for (let start = 0; start < n; start += step) {
-    const end = Math.min(n, start + step);
-    const buf = new Uint8Array((end - start) * 3);
-    for (let i = start; i < end; i += 1) {
-      const s = i * 4;
-      const d = (i - start) * 3;
-      buf[d] = rgba[s];
-      buf[d + 1] = rgba[s + 1];
-      buf[d + 2] = rgba[s + 2];
+  for (let y = y0; y < y0 + ch; y += 1) {
+    const rowStart = y * stride;
+    for (let x = x0; x < x0 + cw; x += step) {
+      const end = Math.min(x0 + cw, x + step);
+      const buf = new Uint8Array((end - x) * 3);
+      for (let i = x; i < end; i += 1) {
+        const s = (rowStart + i) * 4;
+        const d = (i - x) * 3;
+        buf[d] = rgba[s];
+        buf[d + 1] = rgba[s + 1];
+        buf[d + 2] = rgba[s + 2];
+      }
+      chunks.push(String.fromCharCode.apply(null, buf));
     }
-    chunks.push(String.fromCharCode.apply(null, buf));
   }
-  return btoa(chunks.join(''));
+  return { rgb: btoa(chunks.join('')), width: cw, height: ch };
 }
 
 /** 用 pdf.js 把一页渲染成低分辨率 RGB 位图（长边 ≤ maxSide） */
@@ -63,16 +77,22 @@ export async function renderPageRgb(page, maxSide = 800) {
   const rgba = ctx.getImageData(0, 0, width, height).data;
   canvas.width = 0;
   canvas.height = 0;
-  return { width, height, rgb: rgbaToRgbBase64(rgba), pdfWidth: full.width, pdfHeight: full.height };
+  return {
+    width, height, rgba,
+    rgb: rgbaToRgbBase64(rgba, width, height).rgb,
+    pdfWidth: full.width, pdfHeight: full.height,
+  };
 }
 
-/** 是否需要后端版面/ocr 增强 */
+/**
+ * 是否需要后端版面/ocr 增强。
+ * 数字原生页只请求 layout（表格由文本层重建）；OCR 严格限于扫描页。
+ */
 export function shouldUseVision({ textChars = 0, hasTables = false, complexLayout = false, mode = 'auto' } = {}) {
   if (mode === 'off') return null;
-  if (mode === 'on') return ['layout', 'table', 'ocr'];
   if (textChars < 60) return ['layout', 'table', 'ocr']; // 扫描页
-  if (hasTables) return ['layout', 'table'];
-  if (complexLayout) return ['layout'];
+  if (mode === 'on') return ['layout'];
+  if (hasTables || complexLayout) return ['layout']; // auto：仅疑似漏表 / 复杂版式
   return null;
 }
 
@@ -123,8 +143,36 @@ export async function analyzePage(page, { hash = '', pageIndex = 0, need = ['lay
       y1: Math.min(image.height, Math.ceil(r.y1)),
     }));
     if (need.includes('table') && tableBoxes.length) {
-      const second = await post({ need: ['table'], regions: tableBoxes, texts: first.ocrLines || [] });
-      if (second?.tables?.length) out.tables = second.tables;
+      // 只上传表格裁剪区域，避免第二次请求重传整页 ~3.6MB base64
+      const crop = {
+        x0: Math.min(...tableBoxes.map((b) => b.x0)),
+        y0: Math.min(...tableBoxes.map((b) => b.y0)),
+        x1: Math.max(...tableBoxes.map((b) => b.x1)),
+        y1: Math.max(...tableBoxes.map((b) => b.y1)),
+      };
+      const cropped = rgbaToRgbBase64(image.rgba, image.width, image.height, crop);
+      const localBoxes = tableBoxes.map((b) => ({
+        x0: b.x0 - crop.x0, y0: b.y0 - crop.y0,
+        x1: b.x1 - crop.x0, y1: b.y1 - crop.y0,
+      }));
+      const localTexts = (first.ocrLines || [])
+        .filter((t) => t.x0 >= crop.x0 - 4 && t.x1 <= crop.x1 + 4 && t.y0 >= crop.y0 - 4 && t.y1 <= crop.y1 + 4)
+        .map((t) => ({ ...t, x0: t.x0 - crop.x0, y0: t.y0 - crop.y0, x1: t.x1 - crop.x0, y1: t.y1 - crop.y0 }));
+      const second = await post({
+        width: cropped.width,
+        height: cropped.height,
+        rgb: cropped.rgb,
+        need: ['table'],
+        regions: localBoxes,
+        texts: localTexts,
+      });
+      if (second?.tables?.length) {
+        out.tables = second.tables.map((t) => ({
+          ...t,
+          x0: t.x0 + crop.x0, y0: t.y0 + crop.y0,
+          x1: t.x1 + crop.x0, y1: t.y1 + crop.y0,
+        }));
+      }
     }
     cache.set(key, out);
     return out;
@@ -214,10 +262,66 @@ export function clearVisionCache() {
   visionMode = null;
 }
 
+function overlapRatio(block, rect) {
+  const ox = Math.max(0, Math.min(block.x + block.w, rect.x1) - Math.max(block.x, rect.x0));
+  const oy = Math.max(0, Math.min(block.y, rect.yTop) - Math.max(block.y - block.h, rect.yBottom));
+  return ox * oy / Math.max(1, block.w * block.h);
+}
+
+/** 零模型判断：剔除已有规则表格覆盖的字形后，是否仍有疑似漏表 */
+export function hasSuspectedTable(items, existingTables = []) {
+  const remain = items.filter((it) => !existingTables.some((t) => insideTable(it, t, 3)));
+  return findTableCandidates(remain).length > 0;
+}
+
+/** 重建表格质量门禁：拒绝列数失控、表头残缺、空格过多的伪表格 */
+function tableQualityOk(rows) {
+  if (!rows || rows.length < 2) return false;
+  const cols = Math.max(...rows.map((r) => r.length));
+  if (cols < 2 || cols > 8) return false;
+  const headFill = rows[0].filter(Boolean).length / cols;
+  const fill = rows.flat().filter(Boolean).length / (rows.length * cols);
+  const activeCols = Array.from({ length: cols }, (_, c) => rows.some((r) => r[c])).filter(Boolean).length;
+  return headFill >= 0.5 && fill >= 0.45 && activeCols >= 2;
+}
+
+/** 按版面表格框裁剪 pdf.js 文本层字形，重建 Markdown 表格（数字页专用） */
+export function rebuildDigitalTables(items, result, existingTables = []) {
+  const out = [];
+  for (const r of (result.regions || []).filter((x) => x.kind === 'table')) {
+    const rect = imageBoxToPdf(r, result);
+    if (existingTables.some((b) => overlapRatio(b, rect) > 0.3)) continue;
+    const inBox = items.filter((it) =>
+      it.x0 >= rect.x0 - 4 && it.x1 <= rect.x1 + 4 && it.top <= rect.yTop + 4 && it.bottom >= rect.yBottom - 4);
+    const rebuilt = reconstructTables(inBox, {
+      pageWidth: result.pdfWidth, pageHeight: result.pdfHeight, loose: true,
+    });
+    if (!rebuilt.length || !tableQualityOk(rebuilt[0].rows)) continue;
+    const t = rebuilt[0];
+    out.push({
+      rect,
+      block: {
+        page: 0,
+        order: 0,
+        text: t.markdown,
+        x: t.x0,
+        y: t.yTop,
+        w: Math.max(1, t.x1 - t.x0),
+        h: Math.max(1, t.yTop - t.yBottom),
+        size: 10,
+        kind: 'table',
+        engine: 'vision-text',
+      },
+    });
+  }
+  return out;
+}
+
 /**
  * 对 extractDocumentBlocks 的结果做可选增强：
  * - 扫描页（文字层缺失）：用 OCR + 版面区域补齐整页 blocks
- * - 数字页：仅补充后端识别出的表格，不改写已有正文分块
+ * - 数字原生页：用版面模型定位表格区域，再用 pdf.js 文本层坐标重建 Markdown，
+ *   替换该区域内原本散成正文的文字块；OCR 不参与，避免乱码污染
  */
 export async function enhanceBlocksWithVision(doc, blocks, { hash = '', quiet = false, onProgress } = {}) {
   const mode = await getVisionMode();
@@ -228,40 +332,35 @@ export async function enhanceBlocksWithVision(doc, blocks, { hash = '', quiet = 
     byPage.set(p, (byPage.get(p) || 0) + String(b.text || '').length);
   }
   const added = [];
+  const replaced = [];
   for (let i = 1; i <= doc.numPages; i += 1) {
     const page = await doc.getPage(i);
-    const viewport = page.getViewport({ scale: 1 });
     const chars = byPage.get(i - 1) || 0;
-    const need = shouldUseVision({ textChars: chars, mode });
+    const tc = await page.getTextContent().catch(() => null);
+    const items = tc ? textContentToItems(tc) : [];
+    const existingTables = blocks.filter((b) => b.page === i - 1 && b.kind === 'table');
+    const hasTables = chars >= 60 && hasSuspectedTable(items, existingTables);
+    const need = shouldUseVision({ textChars: chars, hasTables, mode });
     if (!need) { if (page.cleanup) page.cleanup(); continue; }
     if (!quiet && onProgress) onProgress(i, doc.numPages, 'vision');
     const res = await analyzePage(page, { hash, pageIndex: i - 1, need });
     if (res && chars < 60 && res.ocrLines?.length) {
       added.push(...ocrLinesToBlocks(res, i - 1));
-    } else if (res?.tables?.length) {
-      const hasTable = blocks.some((b) => b.page === i - 1 && b.kind === 'table');
-      if (!hasTable) {
-        for (const t of res.tables) {
-          const rect = imageBoxToPdf(t, res);
-          added.push({
-            page: i - 1,
-            order: blocks.length + added.length,
-            text: t.markdown,
-            x: rect.x0,
-            y: rect.yTop,
-            w: Math.max(1, rect.x1 - rect.x0),
-            h: Math.max(1, rect.yTop - rect.yBottom),
-            size: 10,
-            kind: 'table',
-            engine: 'vision',
-          });
-        }
+    } else if (res && chars >= 60) {
+      // 数字页：版面模型只用来定位表格框，内容一律取 pdf.js 文本层
+      for (const hit of rebuildDigitalTables(items, res, existingTables)) {
+        replaced.push({ page: i - 1, rect: hit.rect });
+        added.push({ ...hit.block, page: i - 1 });
       }
     }
     if (page.cleanup) page.cleanup();
   }
   if (!added.length) return blocks;
-  const merged = blocks.concat(added).sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x);
+  const merged = blocks
+    .filter((b) => !replaced.some((r) =>
+      r.page === b.page && (b.kind === 'body' || b.kind === 'caption' || !b.kind) && overlapRatio(b, r.rect) > 0.55))
+    .concat(added)
+    .sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x);
   const ordered = merged.map((b, i) => ({ ...b, order: i }));
   const { sections, byBlock } = annotateSections(ordered);
   ordered.forEach((b, i) => { b.section = b.section || byBlock[i] || ''; });

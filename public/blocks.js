@@ -234,6 +234,13 @@ function detectGutter(items, pageWidth, pageHeight) {
   // 只有零星几行（图内标签、图注等）的页面不猜分栏
   if (lines.length < 8) return null;
 
+  // 用字符量与纵向覆盖衡量两侧规模，而非只数 band：
+  // 公式密集的栏会被拆成大量短碎片，另一栏整行只算一个 band，单靠行数比例会漏判双栏。
+  for (const b of lines) {
+    b.chars = b.items.reduce((s, it) => s + String(it.str || '').trim().length, 0);
+  }
+  const totalChars = Math.max(1, lines.reduce((s, b) => s + b.chars, 0));
+
   let best = null;
   const step = Math.max(1, pageWidth / 320);
   const minBand = Math.max(6, pageWidth * 0.01);
@@ -241,28 +248,33 @@ function detectGutter(items, pageWidth, pageHeight) {
     let left = 0;
     let right = 0;
     let cross = 0;
+    let leftChars = 0;
+    let rightChars = 0;
     let leftMax = -Infinity;
     let rightMin = Infinity;
     for (const b of lines) {
       if (b.x1 <= x) {
         left++;
+        leftChars += b.chars;
         if (b.x1 > leftMax) leftMax = b.x1;
       } else if (b.x0 >= x) {
         right++;
+        rightChars += b.chars;
         if (b.x0 < rightMin) rightMin = b.x0;
       } else {
         cross++;
       }
     }
     const total = lines.length;
-    // 两侧都要有成规模的行，且穿过候选缝的行只能是少数（通栏标题/跨栏图注等）
-    if (left < Math.max(3, total * 0.18) || right < Math.max(3, total * 0.18)) continue;
+    // 两侧都要有足够行数与字符量，避免把栏内局部空隙误判为栏缝
+    if (left < Math.max(3, total * 0.08) || right < Math.max(3, total * 0.08)) continue;
+    if (leftChars < totalChars * 0.1 || rightChars < totalChars * 0.1) continue;
     // 真正栏缝处几乎没有行穿过；允许极少数跨栏通栏元素，但穿越越多越不像栏缝
     if (cross > Math.max(2, Math.round(total * 0.1))) continue;
     const band = rightMin - leftMax;
     if (band < minBand) continue;
     // 重罚穿越行：否则栏内公式/短行之间的空隙偶尔也会凑出更宽的带，把栏缝选偏
-    const score = band - cross * 3 + Math.min(left, right) * 0.15;
+    const score = band - cross * 3 + Math.min(left, right) * 0.15 + Math.min(leftChars, rightChars) / totalChars * 4;
     if (!best || score > best.score) best = { score, x: (leftMax + rightMin) / 2 };
   }
   return best ? best.x : null;

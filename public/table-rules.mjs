@@ -118,7 +118,7 @@ export function reconstructTables(rawItems, opts = {}) {
     .filter((it) => it.str.trim() && !it.rot && it.size > 0);
   if (items.length < 6) return [];
 
-  const { gutter = 0, minRows = 2, minCols = 2 } = opts;
+  const { gutter = 0, minRows = 2, minCols = 2, loose = false } = opts;
   const groups = gutter
     ? [
         items.filter((it) => it.x1 <= gutter),
@@ -128,7 +128,7 @@ export function reconstructTables(rawItems, opts = {}) {
     : [items];
 
   const tables = [];
-  for (const group of groups) {
+  groups.forEach((group, groupIndex) => {
     // 页眉页脚极端边缘不参与表格检测
     const ph = Number(opts.pageHeight) || Math.max(...group.map((g) => g.top)) + 20;
     const usable = group.filter((it) => it.top > ph * 0.04 && it.bottom < ph * 0.96);
@@ -179,12 +179,14 @@ export function reconstructTables(rawItems, opts = {}) {
           return cells.length >= 2 && cells.every((s) => /^\([\d.]+[a-z]?\)$/.test(s));
         });
         const looksLikeFormula = eqLabelCol || (letters > 0 && mathChars / letters > 0.25);
-        // 至少 70% 单元格有内容，避免把稀疏正文误当表格
+        // 版面模型已框定位置时放宽密度：勾选表/对比表常含大量空格或图形勾选
+        const minDense = loose ? Math.max(minRows, Math.ceil(trimmed.length * 0.5)) : Math.max(minRows, Math.ceil(trimmed.length * 0.75));
+        const minFill = loose ? 0.35 : 0.7;
         if (
-          headerOk &&
-          denseRows >= Math.max(minRows, Math.ceil(trimmed.length * 0.75)) &&
+          (loose || headerOk) &&
+          denseRows >= minDense &&
           !looksLikeFormula &&
-          nonEmpty >= trimmed.length * activeCols.length * 0.7
+          nonEmpty >= trimmed.length * activeCols.length * minFill
         ) {
           const xValues = run.flatMap((r) => r.cells.flatMap((c) => [c.x0, c.x1]));
           tables.push({
@@ -195,6 +197,7 @@ export function reconstructTables(rawItems, opts = {}) {
             rows: trimmed,
             markdown: toMarkdown(trimmed),
             cellCount: nonEmpty,
+            groupIndex,
           });
         }
       }
@@ -209,8 +212,87 @@ export function reconstructTables(rawItems, opts = {}) {
       else flush();
     }
     flush();
+  });
+  // 同一区域可能被分栏组与跨栏组各识别一次，保留单元格更完整的一块
+  const unique = [];
+  for (const t of tables.sort((a, b) => b.cellCount - a.cellCount || b.yTop - a.yTop)) {
+    const dup = unique.some((u) => {
+      const ox = Math.max(0, Math.min(u.x1, t.x1) - Math.max(u.x0, t.x0));
+      const oy = Math.max(0, Math.min(u.yTop, t.yTop) - Math.max(u.yBottom, t.yBottom));
+      const area = Math.max(1, (t.x1 - t.x0) * (t.yTop - t.yBottom));
+      return ox * oy / area > 0.45;
+    });
+    if (!dup) unique.push(t);
   }
-  return tables.sort((a, b) => b.yTop - a.yTop);
+  // 双栏论文中一张跨栏表常被 gutter 切成左右两半，按行拼接还原完整表格
+  for (let i = 0; i < unique.length; i += 1) {
+    const a = unique[i];
+    if (!a || a.groupIndex === 2) continue;
+    for (let j = i + 1; j < unique.length; j += 1) {
+      const b = unique[j];
+      if (!b || a.groupIndex === b.groupIndex) continue;
+      if (a.rows.length !== b.rows.length || Math.abs(a.yTop - b.yTop) > 6 || Math.abs(a.yBottom - b.yBottom) > 6) continue;
+      const left = a.x0 <= b.x0 ? a : b;
+      const right = a.x0 <= b.x0 ? b : a;
+      if (left.x1 > right.x0 + 12) continue;
+      left.rows = left.rows.map((r, k) => r.concat(right.rows[k]));
+      left.x0 = Math.min(left.x0, right.x0);
+      left.x1 = Math.max(left.x1, right.x1);
+      left.yTop = Math.max(left.yTop, right.yTop);
+      left.yBottom = Math.min(left.yBottom, right.yBottom);
+      left.markdown = toMarkdown(left.rows);
+      left.cellCount += right.cellCount;
+      left.groupIndex = 2;
+      unique.splice(j, 1);
+      j -= 1;
+    }
+  }
+  return unique.filter(Boolean).sort((a, b) => b.yTop - a.yTop);
+}
+
+/** 把 pdf.js textContent.items 转成与 collectItems() 同构的字形坐标 */
+export function textContentToItems(textContent) {
+  const out = [];
+  for (const raw of (textContent?.items || [])) {
+    if (!raw || typeof raw.str !== 'string' || !raw.str.trim()) continue;
+    const tr = raw.transform;
+    if (!tr || !isFinite(tr[4]) || !isFinite(tr[5])) continue;
+    const size = Math.hypot(tr[2], tr[3]) || raw.height || 10;
+    if (size < 1.5) continue;
+    const w = raw.width > 0 ? raw.width : raw.str.length * size * 0.5;
+    const h = raw.height > 0 ? raw.height : size;
+    const sin = tr[1] / (Math.hypot(tr[0], tr[1]) || 1);
+    out.push({
+      str: raw.str,
+      x0: tr[4],
+      x1: tr[4] + w,
+      top: tr[5] + 0.78 * h,
+      bottom: tr[5] - 0.24 * h,
+      base: tr[5],
+      size,
+      rot: Math.abs(sin) > 0.09,
+    });
+  }
+  return out;
+}
+
+/** 零模型检测「疑似漏表」：连续 ≥3 行且每行 ≥3 个短单元格 */
+export function findTableCandidates(rawItems, { minRows = 3, minCols = 3 } = {}) {
+  const items = (Array.isArray(rawItems) ? rawItems : []).filter((it) => it.str.trim() && !it.rot);
+  const rows = clusterRows(items);
+  const runs = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= minRows) runs.push(run);
+    run = [];
+  };
+  for (const row of rows) {
+    const good = row.cells.length >= minCols && row.cells.filter((c) => c.text.length <= 32).length >= minCols;
+    if (good) run.push(row);
+    else flush();
+  }
+  flush();
+  return runs;
 }
 
 /** 判断某个字形是否落在已识别的表格区域内 */

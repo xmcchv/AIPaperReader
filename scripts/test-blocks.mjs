@@ -683,4 +683,33 @@ await test('行首引用 [1] 不误当列表项拆段，参考文献条目 [16] 
   assert(!refBlocks[0].text.includes('[2]') && !refBlocks[1].text.includes('[1]'), '参考文献条目不得互相吞并');
 });
 
+await test('公式密集左栏 + 整行右栏（band 数悬殊）仍识别窄栏缝不跨栏', () => {
+  // 复现 MEM 论文第 5 页：左栏含大量公式碎片，band 数约为右栏的 5 倍，
+  // 旧逻辑要求两侧 band 各占 18% 会漏判栏缝，导致左右栏跨栏拼接。
+  const items = [];
+  for (let i = 0; i < 8; i++) {
+    const t = `Left column prose line ${i + 1} discusses the posterior distribution details`;
+    items.push(item(t, { x: 54, base: 700 - i * 12, size: 10, width: 245 }));
+  }
+  for (let i = 0; i < 42; i++) {
+    const t = i % 2 ? `(${i})` : 'θ_j,k';
+    items.push(item(t, { x: i % 2 ? 274 : 180, base: 600 - i * 11, size: 9, width: t.length * 4.2 }));
+  }
+  for (let i = 0; i < 10; i++) {
+    const t = `Right column line ${i + 1} explains additional layers and plugin behaviour`;
+    items.push(item(t, { x: 313, base: 700 - i * 12, size: 10, width: 245 }));
+  }
+  const res = extractPageBlocks(tc(items), 612, 792, { joinFormulas: false });
+  assert.equal(res.columns, 2, `应识别双栏：${JSON.stringify(res.stats)}`);
+  assert(res.gutter > 299 && res.gutter < 313, `栏缝应落在 299~313 之间，实际 ${res.gutter}`);
+  const box = (b) => ({ x0: b.x, x1: b.x + b.w });
+  const cross = res.blocks.filter((b) => box(b).x0 < res.gutter && box(b).x1 > res.gutter);
+  assert.equal(cross.length, 0, `不应有跨栏块：${JSON.stringify(cross.map((b) => b.text.slice(0, 60)))}`);
+  const left = res.blocks.filter((b) => box(b).x0 < res.gutter);
+  const right = res.blocks.filter((b) => box(b).x0 >= res.gutter);
+  assert(left.length && right.length, '左右栏都应产出正文块');
+  assert(left.every((b) => !b.text.includes('Right column')), '左栏块不得混入右栏正文');
+  assert(right.every((b) => !b.text.includes('Left column')), '右栏块不得混入左栏正文');
+});
+
 console.log(`\nblocks tests ok (${passed} groups)`);
