@@ -2528,7 +2528,7 @@ function exportDiagram() {
 const PDF_LAYOUT_OPTIONS = [
   { id: 'off', name: '0 模型 · 纯规则', desc: '只用 pdf.js 文本层与坐标规则还原表格、章节与公式；不加载任何模型，速度最快，适合绝大多数数字版论文。' },
   { id: 'auto', name: '按需模型（默认）', desc: '数字版论文走 0 模型；仅扫描页或复杂版式才调用内置轻量 ONNX 模型（版面 / 表格 / OCR）。' },
-  { id: 'on', name: '直接使用模型', desc: '每一页都跑版面检测、表格结构与 OCR；版式最完整但耗时更长，模型已内置随应用打包，无需联网下载。' },
+  { id: 'on', name: '直接使用模型', desc: '每一页都跑版面检测、表格结构与 OCR；版式最完整但耗时更长，模型已内置随应用打包；文件缺失或损坏时可用下方按钮补齐。' },
 ];
 
 async function fillPdfSettings() {
@@ -2567,17 +2567,26 @@ async function fillPdfSettings() {
         const btn = panel.querySelector('#btn-download-vision-models');
         const note = panel.querySelector('#pdf-model-status');
         btn.disabled = true;
-        if (note) note.textContent = '正在检查内置模型文件…';
+        if (note) note.textContent = '正在检查内置模型文件完整性…';
         try {
           const res = await postJson('/api/vision/check', { all: true });
           if (res.ok === false) throw new Error(res.error || '检查失败');
-          const failed = Object.entries(res.results || {}).filter(([, v]) => !v.ok);
-          const ready = Object.values(res.models || {}).filter((m) => m.ready && m.sizeOk).length;
+          const entries = Object.entries(res.results || {});
+          const downloaded = entries.filter(([, v]) => v.action === 'downloaded');
+          const failed = entries.filter(([, v]) => !v.ok);
+          const intact = entries.filter(([, v]) => v.action === 'ok');
+          const ready = Object.values(res.models || {}).filter((m) => m.intact).length;
           const total = Object.keys(res.models || {}).length;
-          if (note) note.textContent = failed.length
-            ? `内置模型 ${ready}/${total} 完好；异常：${failed.map(([k, v]) => `${k}（${v.error || '缺失'}）`).join('、')}（将自动降级到纯规则）`
-            : `内置模型 ${ready}/${total} 全部完好，可直接使用模型模式。`;
-          toast(failed.length ? `内置模型有 ${failed.length} 项异常，已保留纯规则兜底` : '内置模型文件完整');
+          if (note) {
+            const parts = [`内置模型 ${ready}/${total} 完好`];
+            if (downloaded.length) parts.push(`已联网补齐 ${downloaded.length} 个：${downloaded.map(([k]) => k).join('、')}`);
+            if (failed.length) parts.push(`补齐失败：${failed.map(([k, v]) => `${k}（${v.error || '未知错误'}）`).join('、')}（将自动降级纯规则，可重试）`);
+            if (!downloaded.length && !failed.length) parts.push('无需下载，可直接使用模型模式');
+            note.textContent = parts.join('；') + '。';
+          }
+          toast(failed.length
+            ? `内置模型补齐失败 ${failed.length} 项，已保留纯规则兜底`
+            : downloaded.length ? `已补齐 ${downloaded.length} 个内置模型文件` : `内置模型 ${intact.length}/${total} 全部完好`);
         } catch (err) {
           if (note) note.textContent = `检查失败：${err.message}（不影响 0 模型纯规则）`;
           toast(`检查内置模型失败：${err.message}`, 'err');
@@ -2603,8 +2612,8 @@ function renderPdfSettingsPanel(panel, mode, status = {}) {
   const ready = models.filter((m) => m.ready && m.sizeOk).length;
   const total = models.length;
   const statusText = ready === total && total > 0
-    ? `内置模型：${ready}/${total} 已就绪（随应用内置，无需联网下载）`
-    : `内置模型：${ready}/${total} 完好（缺失或损坏时自动降级到纯规则）`;
+    ? `内置模型：${ready}/${total} 已就绪（随应用内置，离线可用）`
+    : `内置模型：${ready}/${total} 完好（缺失或损坏时点击右侧按钮自动补齐，也可降级纯规则）`;
   panel.innerHTML = `
     <div class="pdf-layout-panel">
       <p class="pdf-layout-intro">选择 PDF 分段与版面解析方式。该设置同时作用于「翻译页 / 重新规则分段」与「精读页」，不消耗大模型 token；内置轻量模型只用于扫描页与复杂版式识别。</p>
@@ -2619,7 +2628,7 @@ function renderPdfSettingsPanel(panel, mode, status = {}) {
       <div class="pdf-layout-foot">
         <span class="pdf-model-status" id="pdf-model-status">${statusText}</span>
         <div class="pdf-layout-actions">
-          <button type="button" class="btn tiny" id="btn-download-vision-models" title="检查随应用内置的模型文件是否齐全">检查内置模型</button>
+          <button type="button" class="btn tiny" id="btn-download-vision-models" title="检查内置模型文件完整性，仅联网补齐缺失或损坏的文件">检查并补齐内置模型</button>
           <button type="button" class="btn primary tiny" id="btn-save-pdf-layout">保存解析模式</button>
         </div>
       </div>
