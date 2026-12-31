@@ -1209,6 +1209,136 @@ html[data-theme='dark'] .kg-view .node rect {
   word-break: break-word;
 }
 
+/* Markdown 表格（追问回答 / 精读正文 / 报告预览共用） */
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-sm, 8px);
+}
+
+.md-table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.md-table th,
+.md-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+  border-right: 1px solid var(--line-soft, var(--line));
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.md-table th:last-child,
+.md-table td:last-child {
+  border-right: 0;
+}
+
+.md-table thead th {
+  background: var(--bg-soft, var(--panel-2));
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--panel-2) 45%, transparent);
+}
+
+/* Markdown 链接、删除线、多行引用、分隔线、任务与嵌套列表、代码语言标签 */
+.ask-item.a a,
+.reading-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.ask-item.a del,
+.reading-body del {
+  color: var(--muted);
+}
+
+.ask-item.a blockquote,
+.reading-body blockquote {
+  margin: 8px 0;
+  padding: 5px 10px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-soft, var(--panel-2));
+  color: var(--text-dim);
+}
+
+.ask-item.a blockquote > :last-child,
+.reading-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.ask-item.a hr,
+.reading-body hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.ask-item.a ul ul,
+.ask-item.a ol ol,
+.ask-item.a ul ol,
+.ask-item.a ol ul,
+.reading-body ul ul,
+.reading-body ol ol,
+.reading-body ul ol,
+.reading-body ol ul {
+  margin: 3px 0 2px;
+}
+
+.ask-item.a .md-task,
+.reading-body .md-task {
+  width: 12px;
+  height: 12px;
+  margin: 0 5px 0 -2px;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+  cursor: default;
+}
+
+.md-code {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-sm, 8px);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.md-code .md-code-lang {
+  display: block;
+  padding: 3px 10px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--bg-soft, color-mix(in srgb, var(--panel) 60%, transparent));
+  border-bottom: 1px solid var(--line);
+}
+
+.ask-item.a .md-code pre,
+.reading-body .md-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 /* 单轮追问徽标：问题气泡左侧 ⋯，点开菜单只删这一轮问答 */
 .ask-item.q {
   position: relative;

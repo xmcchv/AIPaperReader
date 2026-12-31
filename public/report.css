@@ -214,6 +214,128 @@ a {
   color: var(--ink);
 }
 
+/* --------------------------- Markdown 表格 ---------------------------- */
+
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.md-table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.md-table th,
+.md-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  border-right: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.md-table th:last-child,
+.md-table td:last-child {
+  border-right: 0;
+}
+
+.md-table thead th {
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--bg-soft) 50%, transparent);
+}
+
+.md-table tr {
+  break-inside: avoid;
+}
+
+/* Markdown 链接、删除线、多行引用、分隔线、任务与嵌套列表、代码语言标签 */
+.reporta {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.reportdel {
+  color: var(--muted);
+}
+
+.reportblockquote {
+  margin: 8px 0;
+  padding: 5px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink-dim);
+  break-inside: avoid;
+}
+
+.reportblockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.reporthr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.reportul ul,
+.reportol ol,
+.reportul ol,
+.reportol ul {
+  margin: 3px 0 2px;
+}
+
+.report.md-task {
+  width: 12px;
+  height: 12px;
+  margin: 0 5px 0 -2px;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+}
+
+.md-code {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f6f8fc;
+  overflow: hidden;
+  break-inside: avoid;
+}
+
+.md-code .md-code-lang {
+  display: block;
+  padding: 2px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--line-soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.md-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 /* ------------------------------- 概念表格 ------------------------------ */
 
 .concept-table {

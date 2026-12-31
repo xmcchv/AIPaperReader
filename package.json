@@ -23,6 +23,8 @@
     "test:library": "node scripts/test-library.mjs",
     "test:blocks": "node scripts/test-blocks.mjs",
     "test:pdf-render": "node scripts/test-pdf-render.mjs",
+    "test:markdown-table": "node scripts/test-markdown-table.mjs",
+    "test:markdown-ext": "node scripts/test-markdown-ext.mjs",
     "desktop": "electron .",
     "desktop:build": "node scripts/desktop-build.mjs --dir",
     "desktop:dist": "node scripts/desktop-build.mjs",

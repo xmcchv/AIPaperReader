@@ -198,9 +198,10 @@ test('渲染：markdown 标题转成 h4（## → h3，### → h4）', () => {
   assert.ok(html.includes('<h4>1. 梯度差分怎么算的？</h4>'), html);
 });
 
-test('渲染：fenced 代码块转成 pre/code', () => {
+test('渲染：fenced 代码块转成 pre/code 并带语言标记', () => {
   const html = renderBlocks(['```python', 'diff_x_sq = cp.maximum(a, b)', '```']);
-  assert.ok(html.includes('<pre><code>'), html);
+  assert.ok(html.includes('<pre><code class="language-python">'), html);
+  assert.ok(html.includes('md-code-lang">python'), html);
   assert.ok(html.includes('diff_x_sq = cp.maximum(a, b)'), html);
   assert.ok(!html.includes('```'), html);
 });

@@ -47,7 +47,8 @@ export function normalizeMathLines(text) {
     let merges = 0;
     while (merges < 2 && i + 1 < lines.length && hasUnclosedMath(line)) {
       const next = lines[i + 1];
-      if (/^\s*(?:[-*•]|\d+[.)]|#{1,6}\s|\$\$)/.test(next)) break;
+      // 表格行不能和下一行拼接，否则表头/分隔行/单元格会被粘成一行
+      if (/^\s*\|/.test(line) || /^\s*(?:[-*•]|\d+[.)]|#{1,6}\s|\$\$|\||_{3,})/.test(next)) break;
       i += 1;
       merges += 1;
       line += (line.endsWith('$$') || line.endsWith('\\[') ? '\n' : ' ') + next;
@@ -57,11 +58,22 @@ export function normalizeMathLines(text) {
   return out.join('\n');
 }
 
+/** URL 协议白名单：输入已 escapeHtml，这里只放行 http(s)/mailto 且拒绝会干扰来源角标的字符 */
+function safeMdUrl(url) {
+  const s = String(url || '').trim();
+  if (!s || /[\u0000-\u001f\u007f[\]]/.test(s)) return null;
+  return /^(?:https?:\/\/|mailto:)/i.test(s) ? s : null;
+}
+
+function linkOpen(url) {
+  return `<a href="${url}" target="_blank" rel="noopener noreferrer">`;
+}
+
 /**
- * 极简内联 markdown：**粗体**、*斜体*、`code`。
+ * 极简内联 markdown：**粗体**、*斜体*、~~删除线~~、`code`、[链接](URL)、<URL>。
  * 难点：A* / RRT* / Theta* / D* Lite 这类算法名里的星号不是强调标记，
  * 直接 replace 会把 A* … A* 配成一对斜体，把星号吃掉。
- * 策略：先把行内 code、转义星号、算法名星号换成占位符，再处理粗体/斜体，最后还原。
+ * 策略：先占位公式/代码/链接标签与转义星号/算法名星号，再处理强调与删除线，最后逆序还原。
  */
 export function inlineMd(text) {
   const holds = [];
@@ -75,7 +87,23 @@ export function inlineMd(text) {
   // 也避免星号（如 x^*）被误当成斜体标记
   const raw = String(text ?? '');
   const guarded = splitMath(raw).map((part) => (part.math ? hold(part.raw) : part.text)).join('');
-  let out = escapeHtml(guarded).replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`));
+  // 表格单元格里的 \| 是字面竖线，先于行内代码解析占位，代码块内也能还原
+  let out = escapeHtml(guarded.replace(/\\\|/g, () => hold('|'))).replace(
+    /`([^`]+)`/g,
+    (_, code) => hold(`<code>${code}</code>`),
+  );
+  // 链接与自动链接：只占位 <a> 开闭标签，链接文字继续参与强调处理；
+  // 协议白名单挡住 javascript:/data: 等，_blank + noopener 避免新页回写
+  out = out.replace(/(?<!!)\[([^\]\n]+)\]\(([^()\s]+)\)/g, (whole, label, url) => {
+    const safe = safeMdUrl(url);
+    return safe ? `${hold(linkOpen(safe))}${label}${hold('</a>')}` : whole;
+  });
+  out = out.replace(/&lt;((?:https?:\/\/|mailto:)[^\s]+?)&gt;/gi, (whole, url) => {
+    const safe = safeMdUrl(url);
+    return safe ? `${hold(linkOpen(safe))}${safe}${hold('</a>')}` : whole;
+  });
+  // 删除线放在强调之前，避免与 ** 嵌套时互相吞掉
+  out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   // 转义的 \* 是字面星号
   out = out.replace(/\\\*/g, () => hold('*'));
   // 算法名 + 粗体结束连写：RRT*** = RRT* + **（后接标点或行尾）
@@ -86,7 +114,11 @@ export function inlineMd(text) {
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 
-  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => holds[Number(i)] ?? '');
+  // 逆序还原：外层行内代码可能包着内层占位符（如 `x \| y`），先还原外层再还原内层
+  for (let i = holds.length - 1; i >= 0; i -= 1) {
+    out = out.split(`\u0000${i}\u0000`).join(holds[i]);
+  }
+  return out;
 }
 
 /**
@@ -229,24 +261,149 @@ export function parseReading(md) {
   return sections.filter((s) => s.title || s.lines.some((l) => l.trim()));
 }
 
-/** section 的若干行 → HTML（段落 / 有序列表 / 无序列表） */
+/** 拆分 GFM 表格行：支持转义 \| 与省略首尾竖线 */
+function splitTableRow(line) {
+  const s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cur += '\\|';
+      i += 1;
+      continue;
+    }
+    if (s[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += s[i];
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+/** 表格分隔行：|---|---|、| :---: | ---: |、---|--- 等 */
+function isTableSeparator(line) {
+  if (!line.includes('|') || !line.includes('-')) return false;
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function tableAlign(cell) {
+  const s = cell.trim();
+  if (s.startsWith(':') && s.endsWith(':')) return 'center';
+  if (s.endsWith(':')) return 'right';
+  if (s.startsWith(':')) return 'left';
+  return '';
+}
+
+const HR_RE = /^\s{0,3}(?:[-*_]\s*){3,}$/;
+const QUOTE_RE = /^\s{0,3}> ?/;
+const LIST_RE = /^(\s*)(?:[-*•]|\d+[.)])\s+/;
+
+/** 嵌套列表节点 → HTML（支持任务项、有序起始编号与子列表） */
+function renderListNode(node) {
+  const tag = node.ordered ? 'ol' : 'ul';
+  const start = node.ordered && node.start !== 1 ? ` start="${node.start}"` : '';
+  const items = node.items
+    .map((item) => {
+      let text = item.text;
+      let prefix = '';
+      const task = text.match(/^\[([ xX])\]\s+(.*)$/);
+      if (task) {
+        prefix = `<input class="md-task" type="checkbox" disabled${task[1].toLowerCase() === 'x' ? ' checked' : ''}> `;
+        text = task[2];
+      }
+      const children = item.children.map(renderListNode).join('');
+      return `<li>${prefix}${inlineMd(text)}${children}</li>`;
+    })
+    .join('');
+  return `<${tag}${start}>${items}</${tag}>`;
+}
+
+/** 缩进列表行 → 嵌套 <ul>/<ol>；同缩进换类型时另起列表，缩进更深时挂到上一项下 */
+function renderListLines(lines) {
+  const roots = [];
+  const stack = [];
+  for (const raw of lines) {
+    const m = raw.match(/^(\s*)([-*•]|\d+[.)])\s+([\s\S]*)$/);
+    if (!m) continue;
+    let indent = m[1].replace(/\t/g, '    ').length;
+    const ordered = /^\d+[.)]/.test(m[2]);
+    const start = ordered ? parseInt(m[2], 10) : 1;
+    const body = m[3].trim();
+
+    while (stack.length && indent < stack[stack.length - 1].indent) stack.pop();
+    let top = stack[stack.length - 1];
+    if (top && indent > top.indent) {
+      const parentItem = top.node.items[top.node.items.length - 1];
+      if (parentItem) {
+        const child = { ordered, start, items: [] };
+        parentItem.children.push(child);
+        stack.push({ indent, ordered, start, node: child });
+        top = stack[stack.length - 1];
+      } else {
+        indent = top.indent;
+      }
+    } else if (top && indent === top.indent && ordered !== top.ordered) {
+      stack.pop();
+      top = stack[stack.length - 1];
+    }
+    if (!top) {
+      const node = { ordered, start, items: [] };
+      roots.push(node);
+      stack.push({ indent, ordered, start, node });
+      top = stack[stack.length - 1];
+    }
+    top.node.items.push({ text: body, children: [] });
+  }
+  return roots.map(renderListNode).join('');
+}
+
+/** section 的若干行 → HTML（段落 / 表格 / 标题 / 嵌套与任务列表 / 引用 / 分隔线 / 代码块） */
 export function renderBlocks(lines) {
   const srcLines = normalizeMathLines(Array.isArray(lines) ? lines.join('\n') : String(lines || '')).split('\n');
   const out = [];
-  let list = [];
   let para = [];
+  let table = null; // { header, aligns, rows }
+  let listLines = [];
+  let quoteLines = null;
+  let quoteBlank = false;
+
+  const flushTable = () => {
+    if (!table) return;
+    const alignAttr = (a) => (a ? ` style="text-align:${a}"` : '');
+    const head = table.header
+      .map((c, i) => `<th${alignAttr(table.aligns[i])}>${inlineMd(c)}</th>`)
+      .join('');
+    const body = table.rows
+      .map(
+        (row) =>
+          `<tr>${table.header
+            .map((_, i) => `<td${alignAttr(table.aligns[i])}>${inlineMd(row[i] ?? '')}</td>`)
+            .join('')}</tr>`,
+      )
+      .join('');
+    out.push(
+      `<div class="md-table-wrap"><table class="md-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`,
+    );
+    table = null;
+  };
 
   const flushList = () => {
-    if (!list.length) return;
-    const ordered = list.every((l) => /^\d+[.)]/.test(l));
-    const items = list
-      .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
-      .filter(Boolean)
-      .map((l) => `<li>${inlineMd(l)}</li>`)
-      .join('');
-    out.push(`<${ordered ? 'ol' : 'ul'}>${items}</${ordered ? 'ol' : 'ul'}>`);
-    list = [];
+    if (!listLines.length) return;
+    out.push(renderListLines(listLines));
+    listLines = [];
   };
+
+  const flushQuote = () => {
+    if (quoteLines === null) return;
+    out.push(`<blockquote>${renderBlocks(quoteLines)}</blockquote>`);
+    quoteLines = null;
+    quoteBlank = false;
+  };
+
   const flushPara = () => {
     if (!para.length) return;
     // 保留行间换行：普通段落渲染时会被折叠成空格，多行公式（$$...$$）则需要它来分隔
@@ -255,16 +412,29 @@ export function renderBlocks(lines) {
   };
 
   let inFence = false;
+  let fenceLang = '';
   let fence = [];
+  const closeFence = () => {
+    const lang = fenceLang.trim().split(/\s+/)[0].replace(/[^A-Za-z0-9_+-]/g, '');
+    const cls = lang ? ` class="language-${lang}"` : '';
+    const code = `<pre><code${cls}>${escapeHtml(fence.join('\n'))}</code></pre>`;
+    out.push(lang ? `<div class="md-code"><span class="md-code-lang">${escapeHtml(lang)}</span>${code}</div>` : code);
+    fence = [];
+    fenceLang = '';
+  };
+
   for (const rawLine of srcLines) {
     const line = rawLine.trimEnd();
-    if (/^\s*```/.test(line)) {
+    const trimmed = line.trim();
+
+    const fenceOpen = line.match(/^\s*```(.*)$/);
+    if (fenceOpen) {
       flushPara();
       flushList();
-      if (inFence) {
-        out.push(`<pre><code>${escapeHtml(fence.join('\n'))}</code></pre>`);
-        fence = [];
-      }
+      flushTable();
+      flushQuote();
+      if (inFence) closeFence();
+      else fenceLang = fenceOpen[1];
       inFence = !inFence;
       continue;
     }
@@ -272,35 +442,84 @@ export function renderBlocks(lines) {
       fence.push(rawLine);
       continue;
     }
-    if (!line.trim()) {
+    if (!trimmed) {
       flushPara();
       flushList();
+      flushTable();
+      if (quoteLines !== null) quoteBlank = true;
       continue;
+    }
+    if (QUOTE_RE.test(line)) {
+      flushPara();
+      flushList();
+      flushTable();
+      if (quoteLines === null) quoteLines = [];
+      if (quoteBlank && quoteLines.length) quoteLines.push('');
+      quoteBlank = false;
+      quoteLines.push(line.replace(QUOTE_RE, ''));
+      continue;
+    }
+    flushQuote();
+
+    // 表头 + 分隔行成对出现才认定为表格，避免把普通含 | 的文本误判
+    if (isTableSeparator(line) && para.length) {
+      const headerLine = para[para.length - 1];
+      const headerCells = splitTableRow(headerLine);
+      const sepCells = splitTableRow(line);
+      if (headerLine.includes('|') && headerCells.length === sepCells.length) {
+        flushList();
+        para.pop();
+        flushPara();
+        table = { header: headerCells, aligns: sepCells.map(tableAlign), rows: [] };
+        continue;
+      }
+    }
+    if (table) {
+      flushList();
+      if (isTableSeparator(line)) {
+        flushTable();
+        continue;
+      }
+      if (line.includes('|')) {
+        table.rows.push(splitTableRow(line));
+        continue;
+      }
+      flushTable();
     }
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
     if (heading) {
       flushPara();
       flushList();
+      flushTable();
       const level = Math.min(heading[1].length + 1, 6); // # → h2，给正文标题留 h1
       out.push(`<h${level}>${inlineMd(heading[2])}</h${level}>`);
       continue;
     }
-    if (/^\s*(?:[-*•]|\d+[.)])\s+/.test(line)) {
+    if (HR_RE.test(line) && !line.includes('|')) {
       flushPara();
-      list.push(line.trim());
+      flushList();
+      flushTable();
+      out.push('<hr>');
       continue;
     }
-    if (line.startsWith('>')) {
-      flushList();
+    if (LIST_RE.test(line)) {
       flushPara();
-      out.push(`<p>${inlineMd(line.replace(/^>\s?/, ''))}</p>`);
+      flushTable();
+      listLines.push(line);
+      continue;
+    }
+    // 列表项的缩进续行：拼到上一项，避免中断列表
+    if (listLines.length && /^\s{2,}\S/.test(line)) {
+      listLines[listLines.length - 1] += ` ${trimmed}`;
       continue;
     }
     flushList();
-    para.push(line.trim());
+    para.push(trimmed);
   }
-  if (inFence && fence.length) out.push(`<pre><code>${escapeHtml(fence.join('\n'))}</code></pre>`);
+  if (inFence && fence.length) closeFence();
   flushList();
+  flushQuote();
   flushPara();
+  flushTable();
   return out.join('');
 }
